@@ -1,0 +1,234 @@
+# Task protocol engine
+
+`engine/` is the only legal writer of task state. The markdown role files keep
+the judgment rules; these scripts own every deterministic mechanic: creating
+task folders, editing the status header, appending task sections, recording
+review and closure entries, deriving flags, staging paths, and archiving.
+
+Run every command with the task folder name as it appears under `tasks/`
+(spaces included, quoted by the shell):
+
+```
+python engine/update_status.py "48 - Finish Shader Support" STARTED? YES! --role worker
+```
+
+## Shared behavior
+
+- Scripts locate the framework from their own file path: the framework root is
+  the parent of `engine/`. State paths never depend on the working directory.
+- Results go to stdout. Refusals print `ERROR: <reason>` to stderr.
+- Exit codes: `0` success, `2` protocol refusal, `3` semantic defect,
+  `1` unexpected exception.
+- Every file is read and written with its original UTF-8 BOM state and newline
+  style; a header edit replaces only the `## Status:` line.
+- Task names may not contain path separators, `..`, a leading `.`, a trailing
+  dot, any of `<>:"|?*`, control characters, a Windows reserved device name
+  (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`, compared before
+  the first dot), or any path component equal to `.humans-only` or `.obsidian`.
+  Task-folder lookup is case-insensitive on Windows filesystems only; on any
+  other filesystem the name must match exactly.
+- Timestamps are local time in `YYYY-MM-DD HH:MM`.
+- `{project}` is the parent of the framework root. Git checks run there; with no
+  repository they report `unavailable` instead of failing.
+- Unsubstituted `{...}` tokens are never written by a script. The only such
+  tokens allowed on disk come from the template header (`{subagent_id}`,
+  `{state_here}`) until a role replaces them.
+
+## Status header
+
+```
+## Status: STARTED? NO! CLARIFIED? NO! HISTORY? NO! REVIEWED? NO! DONE? NO! WORKER: {subagent_id} OTHER: {state_here}
+```
+
+Field order is fixed. Values: `STARTED?`, `CLARIFIED?`, `HISTORY?` are `NO!` or
+`YES!`; `REVIEWED?` is `NO!`, `IN-PROCESS!` or `YES!`; `DONE?` is `NO!`, `YES!`
+or `FAILED!`; `WORKER:` and `OTHER:` are free-form single-line text.
+
+Ownership (enforced by `update_status.py`):
+
+| Field | Who writes it | Values |
+| --- | --- | --- |
+| `STARTED?` | worker | `YES!` from `NO!` |
+| `CLARIFIED?` | worker | `YES!` from `NO!` |
+| `HISTORY?` | worker | `YES!` from `NO!` |
+| `REVIEWED?` | worker, closer | `NO!` from `YES!` or `IN-PROCESS!` |
+| `REVIEWED?` | master | `IN-PROCESS!` from `NO!` |
+| `REVIEWED?` | critic | never here; `record_review.py` |
+| `DONE?` | nobody here | `record_review.py` / `record_closure.py` only |
+| `WORKER:` | master | free text, no ` OTHER:` substring |
+| `OTHER:` | master | free text |
+
+`DONE? FAILED!` is terminal: no command changes it again.
+
+## Commands
+
+### create_task.py TASK_NAME DESCRIPTION
+
+Creates `tasks/TASK_NAME` from `.template-task/` (`status.md`, `task.md`,
+`task_journal/`), then appends the description under `### Description` as
+`YYYY-MM-DD HH:MM - DESCRIPTION`.
+
+```
+python engine/create_task.py TASK_NAME DESCRIPTION
+```
+
+Refuses when the folder exists in any casing, when the name is invalid, or when
+template files are missing (they are named in the error).
+
+### update_status.py TASK_NAME FIELD VALUE --role ROLE
+
+The only header writer outside the review and closure commands. `FIELD` accepts
+both `REVIEWED?` and bare `REVIEWED` forms; `--role` is required
+(`worker`, `critic`, `closer`, `master`).
+
+```
+python engine/update_status.py TASK_NAME FIELD VALUE --role ROLE
+```
+
+`--prev OLD` (master, `WORKER:`) records the replaced worker label in `OTHER:`
+as `replaced worker: OLD`, separated from existing `OTHER:` text by `; `.
+Same-value writes are refused as no-ops.
+
+### update_task.py TASK_NAME SECTION TEXT [--role ROLE] [--journal NAME]
+
+Appends into `tasks/TASK_NAME/task.md` or into a journal file.
+
+```
+python engine/update_task.py TASK_NAME SECTION TEXT [--role ROLE] [--journal NAME]
+```
+
+| `SECTION` | Heading | Allowed roles |
+| --- | --- | --- |
+| `description` | `### Description` | master |
+| `history` | `## Relevant History` | worker |
+| `qa` | `## Clarification Q&A` | worker, master |
+| `reply` | latest `Verdict:` entry in `### Work Review` | worker |
+| `work-review` | refused: use `record_review.py` | none |
+| `closure-review` | refused: use `record_closure.py` | none |
+
+`description`, `history`, `qa` and `reply` require `--role`; `reply` entries get
+a `YYYY-MM-DD HH:MM - ` prefix. A missing section is created at its template
+position; if the anchor headings are also missing the command refuses.
+
+With `--journal NAME` the text goes to `task_journal/NAME.md` instead (any
+role; `NAME` limited to `[A-Za-z0-9._-]+`, no traversal). An absent journal file
+is created with an `# NAME` heading; an existing one receives a blank line and
+the text verbatim.
+
+### record_review.py TASK_NAME VERDICT [--findings TEXT] [--findings-file PATH] [--paths PATH ...]
+
+Critic's review entry in `### Work Review` with a `Tree:` line per path (git
+blob hash, or `gone`), then sets `REVIEWED? YES!` and, for
+`no-further-changes`, `DONE? YES!`.
+
+```
+python engine/record_review.py TASK_NAME VERDICT [--findings TEXT] [--findings-file PATH] [--paths PATH ...]
+```
+
+### record_closure.py TASK_NAME VERDICT --reasoning TEXT
+
+Closer's entry in `### Closure Review`. `cannot-be-done` sets `DONE? FAILED!`
+(terminal); `failure-not-confirmed` writes no flags.
+
+```
+python engine/record_closure.py TASK_NAME VERDICT --reasoning TEXT
+```
+
+### derive_status.py TASK_NAME [--apply]
+
+Re-derives every derivable field from `task.md` evidence. Dry-run by default;
+`--apply` writes the derived header. Contradictions between a well-formed
+header and the evidence stop with `SEMANTIC DEFECT` (exit 3).
+
+```
+python engine/derive_status.py TASK_NAME [--apply]
+```
+
+### gates.py TASK_NAME
+
+Read-only board view: each gate with `met`/`unmet`, its evidence line, and the
+next command to run.
+
+```
+python engine/gates.py TASK_NAME
+```
+
+### stage_task.py TASK_NAME [--execute]
+
+Dry-run by default; prints the `git add -- <paths>` command for the latest
+reviewed paths plus the task folder files. `--execute` runs it in `{project}`.
+Refuses paths under `.humans-only/` or `.obsidian/`.
+
+```
+python engine/stage_task.py TASK_NAME [--execute]
+```
+
+### stale_notes.py [--execute]
+
+Lists notes in `session-latest.md` older than one hour by heading timestamp.
+`--execute` moves each stale note into `archive/sessions/` as
+`YYYYMMDD-HHMM-<slug>.md` and leaves the rest byte-exact. Headings under
+`## Notes FROM Director` are never treated as notes.
+
+```
+python engine/stale_notes.py [--execute]
+```
+
+### notify.py TASK MESSAGE --kind clarify|report|ping [--all] [--dry-run]
+
+Relays a message through the live notify channel(s) and records the attempt in
+the task's `task_journal/notify.md`.
+
+`channels.json` at the framework root is the only channel state. Every entry
+carries a `name`, a `driver` (`argv` or `http_post`), a `params` object, an
+integer `priority`, a `state` of `live` or `suspended`, and an optional `note`;
+nothing else is allowed, and a file that fails validation is a refusal, never a
+fallback. Live entries are used in priority ascending order, ties in config
+order: the plain call targets the first live entry, `--all` targets every live
+entry.
+
+`--kind` is required: `clarify` for a question whose answer missed, `report`
+for a sign-off or status report, `ping` for a voluntary status note. A
+`clarify` is relayed once per question — only the first successful send
+consumes that slot, so a second relay of the same message is refused; failed
+and `--dry-run` attempts never consume it. `--dry-run` records the attempt and
+sends nothing; the relay itself is never implicit. The HTTP driver's topic is
+read at send time from the entry's `topic_source` conf file and is never
+printed, logged, or stored. Each record holds the kind, channel, result, and a
+12-character hash of the message; the message text is not written to the log.
+Exit is `0` when at least one attempt resulted `sent`, or when `--dry-run` and
+at least one attempt recorded `dry-run`; exit `2` otherwise, including when
+every live channel failed.
+
+```
+python engine/notify.py TASK MESSAGE --kind clarify --all
+python engine/notify.py TASK "ready for Director sign-off: one-line summary" --kind report --dry-run
+```
+
+### set_channel.py NAME live|suspended --role director [--note TEXT]
+
+Flips one channel's `state` in `channels.json`. Channel state is
+Director-owned: `--role` is required and any value other than `director` is
+refused. `--note` replaces that channel's note; every other field and entry is
+rewritten unchanged.
+
+```
+python engine/set_channel.py ntfy suspended --role director --note "403 on every POST"
+```
+
+### archive_task.py TASK_NAME --role director
+
+Moves `tasks/TASK_NAME` to `archive/tasks/TASK_NAME`. Requires
+`--role director`, `DONE?` equal to `YES!` or `FAILED!`, and an absent
+destination.
+
+```
+python engine/archive_task.py TASK_NAME --role director
+```
+
+## Library use
+
+`agentics.py` is the shared core: header parse/format, byte-preserving reads and
+writes, guarded field transitions (`validate_update`), section appends,
+`git_blob_hash`, and `is_git_repo`. Flow commands build on it; they do not
+re-implement any of it.

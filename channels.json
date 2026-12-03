@@ -1,0 +1,24 @@
+{
+  "channels": [
+    {
+      "name": "signal",
+      "driver": "argv",
+      "params": {
+        "template": ["hermes", "send", "--to", "signal", "{message}"]
+      },
+      "priority": 1,
+      "state": "live",
+      "note": "unbanned 2026-12-03"
+    },
+    {
+      "name": "ntfy",
+      "driver": "http_post",
+      "params": {
+        "server": "https://ntfy.sh",
+        "topic_source": "C:/cseliot/Mods/hermes-ntfy.conf"
+      },
+      "priority": 2,
+      "state": "live"
+    }
+  ]
+}

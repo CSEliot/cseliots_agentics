@@ -1,0 +1,1 @@
+/goal Act according to document {project}/eliots-agentics/roles.md, working on the project of this session and driving all tasks to either DONE? YES/REJECTED/FAILED. You are the Task Master, I am the Director.
