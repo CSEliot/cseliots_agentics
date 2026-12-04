@@ -5,6 +5,15 @@ the judgment rules; these scripts own every deterministic mechanic: creating
 task folders, editing the status header, appending task sections, recording
 review and closure entries, deriving flags, staging paths, and archiving.
 
+`engine/` holds the frozen Python plus the frozen behavioural md
+(`engine/common.md`, `engine/roles/*.md`, `engine/README.md`) and is not touched
+in production: changes go through the review flow. `harness/` holds
+harness-specific md that users MAY modify — another harness gets its own file
+there. `user/` holds host-specific data (`channels.json`, `tiers.json`).
+`.task_template/` at the framework root is the per-task template, never edited,
+only copied by `create_task.py`. `tasks/`, `archive/`, and `session-latest.md`
+are live state.
+
 Run every command with the task folder name as it appears under `tasks/`
 (spaces included, quoted by the shell):
 
@@ -28,8 +37,10 @@ python engine/update_status.py "48 - Finish Shader Support" STARTED? YES! --role
   Task-folder lookup is case-insensitive on Windows filesystems only; on any
   other filesystem the name must match exactly.
 - Timestamps are local time in `YYYY-MM-DD HH:MM`.
-- `{project}` is the parent of the framework root. Git checks run there; with no
-  repository they report `unavailable` instead of failing.
+- `{project}` is the parent of the framework root. Git checks run there; with
+  no repository the advisory checks in `derive_status.py` report `unavailable`
+  instead of failing, `gates.py` and `record_review.py`'s `Tree:` hashes need
+  no repository, and `stage_task.py` refuses with `ERROR: no git repo` (exit 2).
 - Unsubstituted `{...}` tokens are never written by a script. The only such
   tokens allowed on disk come from the template header (`{subagent_id}`,
   `{state_here}`) until a role replaces them.
@@ -64,7 +75,7 @@ Ownership (enforced by `update_status.py`):
 
 ### create_task.py TASK_NAME DESCRIPTION
 
-Creates `tasks/TASK_NAME` from `.template-task/` (`status.md`, `task.md`,
+Creates `tasks/TASK_NAME` from `.task_template/` (`status.md`, `task.md`,
 `task_journal/`), then appends the description under `### Description` as
 `YYYY-MM-DD HH:MM - DESCRIPTION`.
 
@@ -157,6 +168,8 @@ python engine/gates.py TASK_NAME
 
 Dry-run by default; prints the `git add -- <paths>` command for the latest
 reviewed paths plus the task folder files. `--execute` runs it in `{project}`.
+Requires a git repository at `{project}`: with no repository it refuses with
+`ERROR: no git repo at {project}` and exit 2, the dry run included.
 Refuses paths under `.humans-only/` or `.obsidian/`.
 
 ```
@@ -168,18 +181,45 @@ python engine/stage_task.py TASK_NAME [--execute]
 Lists notes in `session-latest.md` older than one hour by heading timestamp.
 `--execute` moves each stale note into `archive/sessions/` as
 `YYYYMMDD-HHMM-<slug>.md` and leaves the rest byte-exact. Headings under
-`## Notes FROM Director` are never treated as notes.
+`## Notes FROM Director` are never treated as notes. A missing
+`session-latest.md` is no notes: the sweep reports `session notes: none` and
+exits 0, moving nothing.
 
 ```
 python engine/stale_notes.py [--execute]
 ```
+
+#### Optional: scheduled sweeping
+
+Manual invocation is the default mode: the Master's step-7 sweep runs
+`stale_notes.py --execute` during a session, and an operator may run it by hand at
+any time. Automatic session-scoped sweeping — firing only while a session of this
+project is running, in any harness — is a planned future capability, not
+prescribed here.
+
+A host that wants always-on sweeping registers the same command with its OS
+scheduler instead. Windows Task Scheduler (the path is this host's install):
+
+```
+schtasks /create /f /tn "agentics-stale-notes" /tr "cmd /c py -3 C:/cseliot/1-Development/9-agentics/eliots-agentics/engine/stale_notes.py --execute >> C:/cseliot/1-Development/9-agentics/eliots-agentics/run/stale-notes.log 2>&1" /sc hourly
+```
+
+The crontab counterpart:
+
+```
+0 * * * * python3 /path/to/eliots-agentics/engine/stale_notes.py --execute >> /path/to/eliots-agentics/run/stale-notes.log 2>&1
+```
+
+The sweep is safe to run headless and hourly: the log lives in `run/` (project
+scratch), and notes under `## Notes FROM Director` are exempt, so the hourly task
+can never archive standing orders.
 
 ### notify.py TASK MESSAGE --kind clarify|report|ping [--all] [--dry-run]
 
 Relays a message through the live notify channel(s) and records the attempt in
 the task's `task_journal/notify.md`.
 
-`channels.json` at the framework root is the only channel state. Every entry
+`user/channels.json` is the only channel state. Every entry
 carries a `name`, a `driver` (`argv` or `http_post`), a `params` object, an
 integer `priority`, a `state` of `live` or `suspended`, and an optional `note`;
 nothing else is allowed, and a file that fails validation is a refusal, never a
@@ -207,7 +247,7 @@ python engine/notify.py TASK "ready for Director sign-off: one-line summary" --k
 
 ### set_channel.py NAME live|suspended --role director [--note TEXT]
 
-Flips one channel's `state` in `channels.json`. Channel state is
+Flips one channel's `state` in `user/channels.json`. Channel state is
 Director-owned: `--role` is required and any value other than `director` is
 refused. `--note` replaces that channel's note; every other field and entry is
 rewritten unchanged.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """create_task.py TASK_NAME DESCRIPTION
 
-Create tasks/TASK_NAME from .template-task/ and record the description.
+Create tasks/TASK_NAME from .task_template/ and record the description.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ def run(argv=None) -> int:
     parser = agentics.ProtocolParser(
         prog="create_task.py",
         usage="%(prog)s TASK_NAME DESCRIPTION",
-        description="Create a task folder from the template and append its description.",
+        description="Create a task folder from .task_template and append its description.",
     )
     parser.add_argument("task_name")
     parser.add_argument("description")
@@ -43,7 +43,7 @@ def run(argv=None) -> int:
     if existing is not None:
         raise agentics.TaskError(f"task already exists: {existing.name}")
 
-    template = fw / ".template-task"
+    template = fw / ".task_template"
     if not template.is_dir():
         raise agentics.TaskError(f"template directory missing: {template}")
     missing = [name for name in ("status.md", "task.md") if not (template / name).is_file()]

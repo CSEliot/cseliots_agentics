@@ -1,0 +1,39 @@
+# eliots-agentics
+
+The task protocol framework: the Python engine owns deterministic task
+state, md role prompts carry judgment, and data files carry host and
+harness facts. Engine scripts are the only writers of `status.md`
+headers, review and closure records, and session-note moves; the md
+never carries hand-edit instructions for them.
+
+## Intentional structure
+
+- `.humans-only/` — recommended actions for the human Director live here
+  (the /goal command text, etc.). Director-only: the AI never reads,
+  writes, lists, or stages it.
+- `.task_template/` — the template folder meant to be copied for each new
+  task into `tasks/` (`python engine/create_task.py "TASK NAME" "<desc>"`
+  does the copy). Never edit the template itself.
+- `engine/` — the Python CLIs plus the instructive behavioural md
+  (`common.md`, `roles/`). Not meant to be touched by end users in
+  production; changes go through the review flow.
+- `user/` — functional data that is user specific: `channels.json`
+  (notify channels and their live/suspended state),
+  `tiers.json` (model tier rows and their classification contracts).
+- `harness/` — functional data that is harness specific: `hermes.md`
+  maps the protocol onto the Hermes harness's dispatch mechanics. Users
+  may modify it; another harness gets its own file here.
+- `tasks/` — live task folders, one per open task (`status.md`,
+  `task.md`, `task_journal/`).
+- `archive/` — where old tasks and session notes go
+  (`archive/tasks/`, `archive/sessions/`).
+- `run/` — project scratch.
+- `session-latest.md` — notes by both user and AI, timestamped
+  `YYYY-MM-DD HH:MM` in each note heading.
+
+## Entry point
+
+A session begins at `engine/roles/roles.md` — the router that names each
+role's reading list and forbids reading another role's file. The engine's
+full command surface is `engine/README.md`; notify channels are driven by
+`engine/notify.py` and `engine/set_channel.py` against `user/channels.json`.

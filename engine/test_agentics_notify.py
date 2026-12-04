@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 ENGINE = Path(__file__).resolve().parent
 FRAMEWORK = ENGINE.parent
-TEMPLATE = FRAMEWORK / ".template-task"
+TEMPLATE = FRAMEWORK / ".task_template"
 
 sys.path.insert(0, str(ENGINE))
 
@@ -53,6 +53,34 @@ BASE_CONFIG = {
         },
     ]
 }
+
+# A hand-formatted channels.json (inline template array, not the indent-2
+# dump): set_channel must preserve every byte outside the changed entry.
+HAND_FORMATTED_CHANNELS = """{
+  "channels": [
+    {
+      "name": "signal",
+      "driver": "argv",
+      "params": {
+        "template": ["hermes", "send", "--to", "signal", "{message}"]
+      },
+      "priority": 1,
+      "state": "live",
+      "note": "unbanned 2026-12-03"
+    },
+    {
+      "name": "ntfy",
+      "driver": "http_post",
+      "params": {
+        "server": "https://ntfy.example",
+        "topic_source": "C:/nowhere/hermes-ntfy.conf"
+      },
+      "priority": 2,
+      "state": "live"
+    }
+  ]
+}
+"""
 
 
 def argv_channel(name="signal", priority=1, state="live", template=None):
@@ -116,9 +144,10 @@ class NotifyCase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.fw = Path(self._tmp.name) / "project" / "framework"
         (self.fw / "tasks").mkdir(parents=True)
-        shutil.copytree(TEMPLATE, self.fw / ".template-task")
+        (self.fw / "user").mkdir()
         self.engine = self.fw / "engine"
         self.engine.mkdir()
+        shutil.copytree(TEMPLATE, self.fw / ".task_template")
         for name in OWNED_SCRIPTS:
             shutil.copy2(ENGINE / name, self.engine / name)
 
@@ -126,7 +155,7 @@ class NotifyCase(unittest.TestCase):
 
     def make_task(self, name="demo task"):
         task = self.fw / "tasks" / name
-        shutil.copytree(self.fw / ".template-task", task)
+        shutil.copytree(self.fw / ".task_template", task)
         return task
 
     def write(self, path, text):
@@ -138,7 +167,7 @@ class NotifyCase(unittest.TestCase):
 
     def write_channels(self, channels):
         self.write(
-            self.fw / "channels.json",
+            self.fw / "user" / "channels.json",
             json.dumps({"channels": channels}, indent=2) + "\n",
         )
 
@@ -212,7 +241,7 @@ class ChannelConfigTests(NotifyCase):
 
     def test_write_config_mismatched_expected_text_refused(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
-        path = self.fw / "channels.json"
+        path = self.fw / "user" / "channels.json"
         before = path.read_bytes()
         config = agentics_notify.load_config(self.fw)
         config["channels"][1]["state"] = "suspended"
@@ -290,6 +319,28 @@ class NotifyCliTests(NotifyCase):
         self.assertEqual(stub.calls[0][0], ["ch-first", "hello"])
         self.assertIn("notify: channel first result sent", out)
         self.assertEqual([record["channel"] for record in self.records(task)], ["first"])
+
+    def test_root_level_channels_json_is_ignored(self):
+        task = self.make_task()
+        stub = ArgvStub(0)
+        self.patch(agentics_notify, "run_argv", stub)
+        # user/channels.json is the only channel state: a channels.json at the
+        # framework root is never resolved, never a fallback.
+        self.write(
+            self.fw / "channels.json",
+            json.dumps({"channels": [argv_channel("decoy", priority=0)]}, indent=2) + "\n",
+        )
+        self.write_channels([argv_channel("user-channel", priority=1)])
+
+        code, out, err = self.run_main(notify, ["demo task", "hello", "--kind", "report"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(stub.calls), 1)
+        self.assertEqual(stub.calls[0][0], ["ch-user-channel", "hello"])
+        self.assertIn("notify: channel user-channel result sent", out)
+        self.assertNotIn("decoy", out)
+        self.assertNotIn("decoy", err)
+        self.assertEqual([record["channel"] for record in self.records(task)], ["user-channel"])
+        self.assertNotIn("decoy", self.read(task / "task_journal" / "notify.md"))
 
     def test_notify_all_sends_every_live_channel_in_priority_order(self):
         task = self.make_task()
@@ -640,7 +691,7 @@ class SetChannelTests(NotifyCase):
 
     def test_set_channel_unknown_name_refused_and_file_unchanged(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
-        path = self.fw / "channels.json"
+        path = self.fw / "user" / "channels.json"
         before = path.read_bytes()
 
         code, _out, err = self.run_main(
@@ -652,7 +703,7 @@ class SetChannelTests(NotifyCase):
 
     def test_set_channel_noop_refused_and_file_unchanged(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
-        path = self.fw / "channels.json"
+        path = self.fw / "user" / "channels.json"
         before = path.read_bytes()
 
         code, _out, err = self.run_main(set_channel, ["signal", "live", "--role", "director"])
@@ -670,7 +721,7 @@ class SetChannelTests(NotifyCase):
 
     def test_set_channel_same_state_with_new_note_writes(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
-        path = self.fw / "channels.json"
+        path = self.fw / "user" / "channels.json"
 
         code, out, _err = self.run_main(
             set_channel, ["signal", "live", "--role", "director", "--note", "403 on every POST"]
@@ -686,7 +737,7 @@ class SetChannelTests(NotifyCase):
 
     def test_set_channel_state_round_trip_preserves_other_bytes_and_note(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
-        path = self.fw / "channels.json"
+        path = self.fw / "user" / "channels.json"
         before = self.read(path)
         start = before.index('    {\n      "name": "signal"')
         end = before.index('    {\n      "name": "ntfy"')
@@ -723,24 +774,24 @@ class SetChannelTests(NotifyCase):
         self.assertIn(signal_block, self.read(path))
         self.assertIn('      "note": "restored"\n    }', self.read(path))
 
-        # The shipped file is hand-formatted (inline template array): flipping a
-        # state must leave every other byte of it in place.
-        shipped = (FRAMEWORK / "channels.json").read_text(encoding="utf-8")
-        self.write(path, shipped)
-        start = shipped.index('    {\n      "name": "signal"')
-        end = shipped.index('    {\n      "name": "ntfy"')
-        shipped_signal = shipped[start:end]
+        # A hand-formatted config (inline template array, not the indent-2
+        # dump): flipping a state must leave every other byte of it in place.
+        hand = HAND_FORMATTED_CHANNELS
+        self.write(path, hand)
+        start = hand.index('    {\n      "name": "signal"')
+        end = hand.index('    {\n      "name": "ntfy"')
+        hand_signal = hand[start:end]
 
         code, _out, _err = self.run_main(
             set_channel, ["ntfy", "suspended", "--role", "director"]
         )
         self.assertEqual(code, 0)
         rewritten = self.read(path)
-        self.assertIn(shipped_signal, rewritten)
+        self.assertIn(hand_signal, rewritten)
         self.assertNotIn("\r", rewritten)
         self.assertTrue(rewritten.endswith("}\n"))
-        self.assertEqual(len(rewritten), len(shipped) + len("suspended") - len("live"))
-        expected = json.loads(shipped)
+        self.assertEqual(len(rewritten), len(hand) + len("suspended") - len("live"))
+        expected = json.loads(hand)
         expected["channels"][1]["state"] = "suspended"
         self.assertEqual(json.loads(rewritten), expected)
 

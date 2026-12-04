@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """set_channel.py NAME live|suspended --role director [--note TEXT]
 
-Flip one notify channel's state in channels.json. Director-owned.
+Flip one notify channel's state in user/channels.json. Director-owned.
 """
 
 from __future__ import annotations

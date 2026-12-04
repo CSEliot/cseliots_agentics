@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE))
 import agentics  # noqa: E402
 
 REAL_FW = HERE.parent
-REAL_TEMPLATE = REAL_FW / ".template-task"
+REAL_TEMPLATE = REAL_FW / ".task_template"
 
 ENGINE_FILES = (
     "agentics.py",
@@ -144,7 +144,7 @@ class FixtureCase(unittest.TestCase):
         self._build_template()
 
     def _build_template(self):
-        tpl = self.fw / ".template-task"
+        tpl = self.fw / ".task_template"
         tpl.mkdir()
         if REAL_TEMPLATE.is_dir():
             for item in sorted(REAL_TEMPLATE.iterdir()):
@@ -533,7 +533,7 @@ class CreateTaskTests(FixtureCase):
         self.assertIn("path separators", proc.stderr)
 
     def test_missing_template_refused(self):
-        (self.fw / ".template-task" / "status.md").unlink()
+        (self.fw / ".task_template" / "status.md").unlink()
         proc = self.run_cli("create_task.py", "New Task", "text")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("status.md", proc.stderr)

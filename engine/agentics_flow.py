@@ -598,11 +598,16 @@ def gate_report(task_dir, task_name, project_root):
     width = max(len(row[0]) for row in rows)
     terminal = False
     next_field = None
+    reviewed = None
+    work = None
     for field, value, met, evidence, derivation in rows:
         status = "met  " if met else "unmet"
         lines.append("%-*s %-6s %-5s - %s" % (width, field, value, status, evidence))
         if field == "DONE?" and value == "FAILED!":
             terminal = True
+        if field == "REVIEWED?":
+            reviewed = value
+            work = derivation.work
         if not met and next_field is None:
             next_field = field
         expected = derivation.values.get(field)
@@ -617,6 +622,32 @@ def gate_report(task_dir, task_name, project_root):
     if next_field is None:
         lines.append("ready for Director sign-off")
         return lines, None, False
+    if next_field == "REVIEWED?":
+        if reviewed == "IN-PROCESS!":
+            # The claimed review is in flight: only its verdict completes the
+            # gate, and no engine command produces that verdict.
+            lines.append(
+                "next: REVIEWED? IN-PROCESS! - the claimed review is in "
+                "flight; its Verdict: entry completes it; no engine command "
+                "until the critic returns"
+            )
+            return lines, next_field, False
+        if (
+            reviewed == "NO!"
+            and derivation.work is not None
+            and derivation.work.verdict == WORK_VERDICT_CHANGES
+        ):
+            # A changes-required verdict is answered by the worker's fix and a
+            # fresh critic round, never by recording a clean verdict now.
+            lines.append(
+                "next: latest verdict is changes required - the worker's fix "
+                "is re-reviewed with a fresh critic; on the worker's finish "
+                "report claim the review with %s"
+                % _command(
+                    "update_status.py", task_name, "REVIEWED", "IN-PROCESS!", "--role", "master"
+                )
+            )
+            return lines, next_field, False
     lines.append("next: %s" % next_command(next_field, task_name))
     return lines, next_field, False
 

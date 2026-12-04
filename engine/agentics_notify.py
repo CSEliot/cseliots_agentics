@@ -1,8 +1,8 @@
 """Deterministic notify channels for the protocol's relay steps.
 
-Channel state is data: ``channels.json`` at the framework root lists each
-channel with a driver, its params, a numeric priority, and a live/suspended
-state. This module validates that file, orders the live channels, reads and
+Channel state is data: ``user/channels.json`` lists each channel with a
+driver, its params, a numeric priority, and a live/suspended state. This
+module validates that file, orders the live channels, reads and
 appends the relay records in a task's ``task_journal/notify.md``, and runs the
 two drivers (an argv template and an HTTP POST).
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import agentics
 
-CHANNELS_FILE = "channels.json"
+CHANNELS_FILE = "user/channels.json"
 JOURNAL_DIR = "task_journal"
 RECORD_FILE = "notify.md"
 
@@ -125,7 +125,7 @@ def _validate_entry(index, entry, seen):
 
 
 def load_config(fw_root) -> dict:
-    """The validated top-level object of ``<fw_root>/channels.json``."""
+    """The validated top-level object of ``<fw_root>/user/channels.json``."""
     path = channels_path(fw_root)
     data = _read_json(path)
     if not isinstance(data, dict) or not isinstance(data.get("channels"), list):
@@ -142,7 +142,7 @@ def load_channels(fw_root) -> list:
 
 
 def read_channels_text(fw_root) -> str:
-    """The normalized text of ``<fw_root>/channels.json``.
+    """The normalized text of ``<fw_root>/user/channels.json``.
 
     Taken before a load so a later write can prove nothing shifted under it.
     """
