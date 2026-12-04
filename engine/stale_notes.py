@@ -1,19 +1,18 @@
 """Archive stale session notes.
 
-A note is a level-2 heading in session-latest.md carrying a local timestamp,
-except the headings inside the Notes FROM Director block. A note older than
-one hour is stale. Dry-run lists them; --execute moves each note block into
-archive/sessions/ and removes it, leaving the rest of the file byte-exact.
-A missing session-latest.md is no notes: the sweep reports none and exits 0.
-Each stale entry is tagged with its heading grammar (dated, untimestamped,
-malformed); the tags are advisory and never change what moves.
+A note is a level-2 heading in session-latest.md outside the Notes FROM
+Director block. A dated note older than one hour is stale; a malformed or
+untimestamped note is always stale, so a heading the grammar cannot read never
+sits in the sweep untouchable. Dry-run lists them; --execute moves each note
+block into archive/sessions/ and removes it, leaving the rest of the file
+byte-exact. A missing session-latest.md is no notes: the sweep reports none
+and exits 0. Each stale entry is tagged with the heading grammar the engine
+classified it by (dated, untimestamped, malformed).
 """
 
 from __future__ import annotations
 
-import re
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import agentics
@@ -22,40 +21,11 @@ import agentics_flow
 NOTES_FILE = "session-latest.md"
 ARCHIVE_DIR = ("archive", "sessions")
 
-STAMP_FORMAT = "%Y-%m-%d %H:%M"
-NOTE_SHAPE_RE = re.compile(r"^##(?!#)\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) - (\S.*)$")
-STAMP_SHAPE_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
-GRAMMAR_TAGS = ("dated", "untimestamped", "malformed")
-
-
-def is_stamp(value):
-    try:
-        datetime.strptime(value, STAMP_FORMAT)
-    except ValueError:
-        return False
-    return True
-
-
-def grammar_tag(note):
-    """Advisory writer-compliance tag for one stale note heading.
-
-    dated: the heading is exactly `## YYYY-MM-DD HH:MM - <title>`;
-    malformed: a parseable date and time exist, but the separator or title
-    shape does not match; untimestamped: no parseable date and time at all.
-    """
-    heading = note.heading.rstrip("\r\n")
-    match = NOTE_SHAPE_RE.match(heading)
-    if match and is_stamp(match.group(1)):
-        return "dated"
-    if any(is_stamp(candidate) for candidate in STAMP_SHAPE_RE.findall(heading)):
-        return "malformed"
-    return "untimestamped"
-
 
 def tag_counts(notes):
-    counts = {tag: 0 for tag in GRAMMAR_TAGS}
+    counts = {tag: 0 for tag in agentics_flow.NOTE_KINDS}
     for note in notes:
-        counts[grammar_tag(note)] += 1
+        counts[note.kind] += 1
     return counts
 
 
@@ -100,7 +70,7 @@ def main(argv=None):
         print("session notes: %s" % notes_path)
         counts = tag_counts(stale)
         print(
-            "notes found: %d, stale: %d (older than 1 hour; untimestamped notes are always stale); "
+            "notes found: %d, stale: %d (older than 1 hour; malformed and untimestamped notes are always stale); "
             "grammar: dated %d, untimestamped %d, malformed %d"
             % (
                 len(notes),
@@ -111,7 +81,7 @@ def main(argv=None):
             )
         )
         for note in stale:
-            parts = ["stale [%s]:" % grammar_tag(note)]
+            parts = ["stale [%s]:" % note.kind]
             if note.stamp:
                 parts.append(note.stamp)
             parts.append(note.title or "(untitled)")

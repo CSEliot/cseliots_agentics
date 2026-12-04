@@ -6,7 +6,7 @@ Director: the human. Very excited for all of us to be working together! Happy ha
 
 Read only the files listed for your role; do not read another role's file. Paths are relative to `eliots-agentics/`; the Master passes absolute paths. A task folder is `tasks/{task}/` (`status.md`, `task.md`, `task_journal/`).
 
-Task Master: read `engine/common.md`, then `engine/roles/task_master.md`, then `engine/README.md`, then your open task folders, plus `session-latest.md`.
+Task Master: read `engine/common.md`, then `engine/roles/task_master.md`, then `engine/README.md`, then your open task folders, plus `session-latest.md` (create it on first use with the `## Notes FROM Director` and `## Notes FROM Task Master` section headings).
 Task Worker: read `engine/common.md`, then `engine/roles/worker.md`, then `engine/README.md`, then your task folder, plus any research sources the task needs.
 Review Critic: read your task folder, then `engine/roles/critic.md`, then `engine/README.md`, plus the status and diff the Master passed, the reviewed files it names, and any images attached to your dispatch.
 Closer: read your task folder, then `engine/roles/closer.md`, then `engine/README.md`, plus the cited evidence and the status and diff the Master passed.

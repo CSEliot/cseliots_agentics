@@ -27,7 +27,7 @@ Role instruction behaviour files are NOT to be modified, and neither is the engi
 | changing a channel's live/suspended state (Director only) | `set_channel.py NAME live\|suspended --role director` |
 | moving a finished task into `archive/tasks/` | `archive_task.py TASK --role director` |
 
-Who owns which field: the worker sets `STARTED?`, `CLARIFIED?`, and `HISTORY?` to `YES!` once, and resets `REVIEWED?` to `NO!` after changing reviewed files or adding new ones; the Master claims a review with `REVIEWED? IN-PROCESS!` and owns `WORKER:` and `OTHER:`; the critic's review sets `REVIEWED? YES!` and, on `no further changes`, `DONE? YES!`; only a Closer's `cannot be done` sets `DONE? FAILED!`. A script refusal is the protocol talking, not a bug to work around.
+Who owns which field: the worker sets `STARTED?`, `CLARIFIED?`, and `HISTORY?` to `YES!` once, and the worker or a Closer resets `REVIEWED?` to `NO!` after changing reviewed files or adding new ones; the Master claims a review with `REVIEWED? IN-PROCESS!` and owns `WORKER:` and `OTHER:`; the critic's review sets `REVIEWED? YES!` and, on `no further changes`, `DONE? YES!`; only a Closer's `cannot be done` sets `DONE? FAILED!`. A script refusal is the protocol talking, not a bug to work around.
 
 - `STARTED?` work has begun.
 - `CLARIFIED?` the Director's answers are recorded, or the worker recorded that no questions were needed.
@@ -47,7 +47,7 @@ The header is evidence, not assertion: `derive_status.py` re-derives every flag 
 Never read, write, list, or stage `{project}/eliots-agentics/.humans-only/`.
 Historical tasks and session notes (for research) available at `{project}/eliots-agentics/archive/tasks/` and `{project}/eliots-agentics/archive/sessions/`.
 
-Every note in `session-latest.md` is an H2 heading of the exact shape `## YYYY-MM-DD HH:MM - <title>` — local date, one space, local time, the literal ` - `, then the title, so date and title are value-separated for any archiver — and its body spans to the next `## ` H2 of any kind; a heading without that shape is legacy: always stale, and archives as `untimestamped-<slug>.md`. Notes under `## Notes FROM Director` follow the same grammar and are never archived.
+Every note in `session-latest.md` is an H2 heading with a local timestamp, and its body spans to the next `## ` H2 of any kind. A dated heading has the exact shape `## YYYY-MM-DD HH:MM - <title>` — local date, one space, local time, the literal ` - `, then the title, so date and title are value-separated for any archiver — and is stale when older than one hour, archiving as `<stamp>-<slug>.md`. A malformed heading (a parseable date and time in a wrong shape, or an invalid calendar date) is always stale, is tagged malformed, and archives as `<stamp>-<slug>.md` when the stamp is a valid date, else `untimestamped-<slug>.md`. An untimestamped heading (no parseable stamp) is always stale and archives as `untimestamped-<slug>.md`. `## Notes FROM Director` and `## Notes FROM Task Master` (any capitalization) are structural section headings, never archived and ending the note before them; notes under `## Notes FROM Director` are never archived, while notes under `## Notes FROM Task Master` are ordinary notes.
 
 ## Work
 

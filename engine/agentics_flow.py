@@ -43,7 +43,12 @@ DATED_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}\s*[-:]\s*")
 ANSWER_RE = re.compile(r"^(?:an\s*\(|answered\b|answer\b)", re.I)
 
 NOTE_RE = re.compile(r"^##(?!#)\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2})\b(.*)$")
+DATED_NOTE_RE = re.compile(r"^##(?!#)\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}) - (\S.*)$")
+NOTE_STAMP_SHAPE_RE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+DIRECTOR_HEADING_RE = re.compile(r"^notes from (the )?director\b")
 H2_RE = re.compile(r"^##(?!#)\s*(.*)$")
+
+NOTE_KINDS = ("dated", "malformed", "untimestamped")
 
 STALE_AFTER = timedelta(hours=1)
 
@@ -178,6 +183,8 @@ def header_landed(task_dir, work_verdict):
     if fields.get("REVIEWED?") != "YES!":
         return False
     if work_verdict == WORK_VERDICT_NO_CHANGES and fields.get("DONE?") != "YES!":
+        return False
+    if work_verdict == WORK_VERDICT_CHANGES and fields.get("DONE?") == "YES!":
         return False
     return True
 
@@ -709,7 +716,9 @@ def collect_stage_paths(task_dir, project_root):
 
 
 class Note:
-    __slots__ = ("start", "body_end", "remove_end", "stamp", "when", "heading", "title", "excluded", "untimestamped", "lines", "body")
+    __slots__ = ("start", "body_end", "remove_end", "stamp", "when", "kind", "heading", "title", "excluded", "lines", "body")
+
+    when: datetime | None
 
     def __init__(self):
         self.start = 0
@@ -717,10 +726,10 @@ class Note:
         self.remove_end = 0
         self.stamp = ""
         self.when = None
+        self.kind = "untimestamped"
         self.heading = ""
         self.title = ""
         self.excluded = False
-        self.untimestamped = False
         self.lines = ()
         self.body = ()
 
@@ -739,17 +748,64 @@ class Note:
         return "".join(self.lines)
 
 
-STRUCTURAL_NOTE_HEADINGS = ("session", "notes from director", "notes from task master")
+def is_valid_stamp(value):
+    """True when the text parses as a real calendar stamp in the note format."""
+    try:
+        datetime.strptime(value, STAMP_FORMAT)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def structural_heading_role(title):
+    """'director', 'end', or None for a level-2 heading of the notes file.
+
+    Recognition is case-insensitive and whitespace-collapsed. `Notes FROM
+    Director` opens the exempt block; `Session`, `Notes FROM Task Master`, and
+    any other `Notes FROM ...` heading end it. Every other heading is an
+    ordinary note.
+    """
+    lowered = re.sub(r"\s+", " ", title or "").strip().rstrip(":").strip().casefold()
+    if DIRECTOR_HEADING_RE.match(lowered):
+        return "director"
+    if lowered.startswith("notes from"):
+        return "end"
+    if lowered == "session" or lowered.startswith("session "):
+        return "end"
+    return None
+
+
+def classify_heading(heading, title):
+    """(kind, stamp, title) for one note heading.
+
+    dated: the full grammar, `## YYYY-MM-DD HH:MM - title`, carrying a real
+    calendar date. malformed: a date-shaped stamp is present but the shape or
+    the calendar date is wrong. untimestamped: no date-shaped stamp at all.
+    """
+    stripped = heading.rstrip("\r\n")
+    match = DATED_NOTE_RE.match(stripped)
+    if match and is_valid_stamp(match.group(1)):
+        return "dated", match.group(1), match.group(2).strip()
+    stamp_match = NOTE_RE.match(stripped)
+    if stamp_match:
+        body = stamp_match.group(2).strip().lstrip("-:").strip()
+        return "malformed", stamp_match.group(1), body
+    body = title.strip()
+    if NOTE_STAMP_SHAPE_RE.search(stripped):
+        return "malformed", "", body
+    return "untimestamped", "", body
 
 
 def parse_notes(text):
     """Level-2 note headings; every heading that is not structural is a note.
 
-    A heading without a local timestamp is an untimestamped note: old by
-    definition. Headings under the Notes FROM Director block stay exempt. A
-    note's span always ends at the next level-2 heading of any kind, so a
-    structural heading terminates the note before it and is never archived
-    with it; the last note in the file ends at EOF.
+    Each note carries its heading grammar: dated, malformed, or untimestamped.
+    Headings under the `Notes FROM Director` block stay exempt; the block ends
+    at the next structural heading, so a Director section placed before the
+    other notes exempts nothing after it. A note's span always ends at the next
+    level-2 heading of any kind, so a structural heading terminates the note
+    before it and is never archived with it; the last note in the file ends at
+    EOF.
     """
     lines = text.splitlines(keepends=True)
     found = []
@@ -761,21 +817,17 @@ def parse_notes(text):
         if not h2:
             continue
         headings.append(index)
-        title = h2.group(1).strip()
-        lowered = re.sub(r"\s+", " ", title).strip().rstrip(":").casefold()
-        if lowered.startswith("notes from director"):
+        role = structural_heading_role(h2.group(1))
+        if role == "director":
             director = True
             continue
-        if lowered == "session" or lowered.startswith("notes from task master"):
+        if role == "end":
             director = False
             continue
-        note_match = NOTE_RE.match(stripped)
-        if note_match:
-            found.append((index, note_match, director))
-            continue
-        found.append((index, None, director))
+        kind, stamp, title = classify_heading(stripped, h2.group(1))
+        found.append((index, kind, stamp, title, director))
     notes = []
-    for index, match, excluded in found:
+    for index, kind, stamp, title, excluded in found:
         end = next((heading for heading in headings if heading > index), len(lines))
         body_end = end
         while body_end > index + 1 and not lines[body_end - 1].strip():
@@ -787,18 +839,10 @@ def parse_notes(text):
         note.start = index
         note.body_end = body_end
         note.remove_end = remove_end
-        note.untimestamped = match is None
-        if match is None:
-            note.stamp = ""
-            note.when = None
-            note.title = H2_RE.match(lines[index].rstrip("\r\n")).group(1).strip()
-        else:
-            note.stamp = match.group(1)
-            try:
-                note.when = datetime.strptime(note.stamp, STAMP_FORMAT)
-            except ValueError:
-                note.when = None
-            note.title = match.group(2).strip().lstrip("-:").strip()
+        note.kind = kind
+        note.stamp = stamp
+        note.when = datetime.strptime(stamp, STAMP_FORMAT) if is_valid_stamp(stamp) else None
+        note.title = title
         note.heading = lines[index]
         note.excluded = excluded
         note.lines = tuple(lines[index:body_end])
@@ -808,18 +852,22 @@ def parse_notes(text):
 
 
 def stale_notes(notes, now=None):
+    """Every malformed or untimestamped note, and every dated note older than
+    one hour. Director notes are never stale.
+
+    A malformed note is always stale: a heading the grammar cannot read must
+    never sit in the sweep untouchable.
+    """
     now = now or datetime.now()
     stale = []
     for note in notes:
         if note.excluded:
             continue
-        if note.untimestamped:
-            stale.append(note)
+        if note.kind == "dated":
+            if note.when is not None and now - note.when > STALE_AFTER:
+                stale.append(note)
             continue
-        if note.when is None:
-            continue
-        if now - note.when > STALE_AFTER:
-            stale.append(note)
+        stale.append(note)
     return stale
 
 
@@ -831,10 +879,9 @@ def note_slug(title):
 
 def archive_name(note):
     slug = note_slug(note.title)
-    if note.untimestamped:
-        return "untimestamped-%s.md" % slug
-    stamp = note.when.strftime("%Y%m%d-%H%M") if note.when else "00000000-0000"
-    return "%s-%s.md" % (stamp, slug)
+    if note.when is not None:
+        return "%s-%s.md" % (note.when.strftime("%Y%m%d-%H%M"), slug)
+    return "untimestamped-%s.md" % slug
 
 
 def remove_notes(text, notes):

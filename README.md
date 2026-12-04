@@ -15,11 +15,13 @@ never carries hand-edit instructions for them.
   task into `tasks/` (`python engine/create_task.py "TASK NAME" "<desc>"`
   does the copy). Never edit the template itself.
 - `engine/` — the Python CLIs plus the instructive behavioural md
-  (`common.md`, `roles/`). Not meant to be touched by end users in
-  production; changes go through the review flow.
+  (`engine/common.md`, `engine/roles/`, `engine/README.md`). Not meant to be
+  touched by end users in production; changes go through the review flow.
 - `user/` — functional data that is user specific: `channels.json`
   (notify channels and their live/suspended state),
-  `tiers.json` (model tier rows and their classification contracts).
+  `tiers.json` (model tier rows and their classification contracts). Both
+  files ship with empty rows: the Director adds channel rows and tier rows,
+  and the FIRST tier row is the review floor.
 - `harness/` — functional data that is harness specific: `hermes.md`
   maps the protocol onto the Hermes harness's dispatch mechanics. Users
   may modify it; another harness gets its own file here.

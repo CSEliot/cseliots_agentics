@@ -368,6 +368,7 @@ class RecordReviewTests(FlowCase):
         self.assertTrue(agentics_flow.header_landed(task, "changes required"))
         self.write(task / "status.md", header_text(reviewed="YES!", done="YES!") + "\n")
         self.assertTrue(agentics_flow.header_landed(task, "no further changes"))
+        self.assertFalse(agentics_flow.header_landed(task, "changes required"))
 
     def test_tree_hash_matches_git_hash_object(self):
         if shutil.which("git") is None:
@@ -504,14 +505,18 @@ class DeriveTests(FlowCase):
         derivation = agentics_flow.derive(task, "demo task", self.project)
         self.assertEqual("YES!", derivation.values["DONE?"])
 
-    def test_done_yes_with_changes_required_is_semantic_defect(self):
+    def test_changes_required_clears_a_preexisting_done_yes(self):
         task = self.make_task(status_md=header_text(reviewed="YES!", done="YES!") + "\n")
-        self.run_cli("record_review.py", "demo task", "changes-required")
-        result = self.run_cli("derive_status.py", "demo task", "--apply")
-        self.assertEqual(3, result.returncode)
-        self.assertIn("SEMANTIC DEFECT", result.stderr)
-        self.assertIn("changes required", result.stderr)
-        self.assertIn("DONE? YES!", self.status_line(task))
+        result = self.run_cli("record_review.py", "demo task", "changes-required")
+        self.assertEqual(0, result.returncode, result.stderr)
+        fields = self.header(task)
+        self.assertEqual("YES!", fields["REVIEWED?"])
+        self.assertEqual("NO!", fields["DONE?"])
+        self.assertIn("DONE? NO!", self.status_line(task))
+        dry = self.run_cli("derive_status.py", "demo task")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertNotIn("SEMANTIC DEFECT", dry.stderr)
+        self.assertNotIn("SEMANTIC DEFECT", dry.stdout)
 
     def test_failed_done_is_terminal_and_kept(self):
         task = self.make_task()
@@ -938,6 +943,27 @@ class StaleNoteParsingTests(unittest.TestCase):
         notes = agentics_flow.parse_notes(text)
         self.assertEqual(1, len(agentics_flow.stale_notes(notes, now=now)))
 
+    def test_heading_grammar_classes(self):
+        now = datetime(2026, 12, 3, 8, 0)
+        text = "\n".join(
+            [
+                "## 2026-12-03 07:30 - dated note",
+                "## 2026-12-03 07:30 no dash title",
+                "## 2026-02-30 00:13 - impossible date",
+                "## Loose observation",
+            ]
+        )
+        notes = agentics_flow.parse_notes(text)
+        self.assertEqual(
+            ["dated", "malformed", "malformed", "untimestamped"],
+            [note.kind for note in notes],
+        )
+        stale = agentics_flow.stale_notes(notes, now=now)
+        self.assertEqual(
+            ["2026-12-03 07:30", "2026-02-30 00:13", ""],
+            [note.stamp for note in stale],
+        )
+
     def test_slug(self):
         self.assertEqual("old-note-one", agentics_flow.note_slug("Old Note: One!"))
         self.assertEqual("note", agentics_flow.note_slug("***"))
@@ -1147,6 +1173,46 @@ class StaleNoteGrammarTests(FlowCase):
         self.assertIn("malformed body", archived[0].read_text(encoding="utf-8"))
         self.assertNotIn("no separator", (self.fw / "session-latest.md").read_text(encoding="utf-8"))
 
+    def test_fresh_malformed_note_is_always_stale(self):
+        stamp = (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
+        text = "\n".join(["# Session", "", "## %s no dash title" % stamp, "malformed body", ""])
+        self.write(self.fw / "session-latest.md", text)
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("stale [malformed]:  %s  no dash title" % stamp, dry.stdout)
+        self.assertIn("notes found: 1, stale: 1", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(1, len(archived))
+        expected = datetime.strptime(stamp, "%Y-%m-%d %H:%M").strftime("%Y%m%d-%H%M")
+        self.assertEqual("%s-no-dash-title.md" % expected, archived[0].name)
+        self.assertIn("malformed body", archived[0].read_text(encoding="utf-8"))
+
+    def test_impossible_date_note_is_malformed_and_archives_untimestamped(self):
+        text = "\n".join(
+            [
+                "# Session",
+                "",
+                "## 2026-02-30 00:13 - impossible",
+                "impossible body",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text)
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("stale [malformed]:  2026-02-30 00:13  impossible", dry.stdout)
+        self.assertIn("stale: 1", dry.stdout)
+        self.assertIn("grammar: dated 0, untimestamped 0, malformed 1", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual("untimestamped-impossible.md", archived[0].name)
+        self.assertIn("impossible body", archived[0].read_text(encoding="utf-8"))
+        self.assertNotIn("impossible", (self.fw / "session-latest.md").read_text(encoding="utf-8"))
+
     def test_heading_without_date_is_untimestamped_and_archives_untimestamped(self):
         text = "\n".join(["# Session", "", "## Loose observation", "loose body", ""])
         self.write(self.fw / "session-latest.md", text)
@@ -1210,6 +1276,107 @@ class StaleNoteGrammarTests(FlowCase):
         self.assertIn("notes found: 4, stale: 3", dry.stdout)
         self.assertIn("grammar: dated 1, untimestamped 1, malformed 1", dry.stdout)
         self.assertIn("dry-run: nothing moved", dry.stdout)
+
+
+class StaleNoteStructuralHeadingTests(FlowCase):
+    """A Director section placed before other notes exempts nothing after it."""
+
+    def director_first_text(self, director_heading, end_heading):
+        return "\n".join(
+            [
+                "# Agent notes",
+                "",
+                director_heading,
+                "## 2020-01-01 09:00 - standing order",
+                "hold the line",
+                "",
+                end_heading,
+                "## 2020-01-01 09:00 - old note",
+                "old body",
+                "",
+            ]
+        )
+
+    def test_director_section_first_does_not_exempt_later_notes(self):
+        self.write(
+            self.fw / "session-latest.md",
+            self.director_first_text("## Notes FROM Director", "## Notes FROM Task Master"),
+        )
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("notes found: 2, stale: 1", dry.stdout)
+        self.assertIn("2020-01-01 09:00  old note", dry.stdout)
+        self.assertNotIn("standing order", dry.stdout)
+
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual("20200101-0900-old-note.md", archived[0].name)
+        self.assertIn("old body", archived[0].read_text(encoding="utf-8"))
+        self.assertEqual(
+            "# Agent notes\n"
+            "\n"
+            "## Notes FROM Director\n"
+            "## 2020-01-01 09:00 - standing order\n"
+            "hold the line\n"
+            "\n"
+            "## Notes FROM Task Master\n",
+            (self.fw / "session-latest.md").read_text(encoding="utf-8"),
+        )
+
+    def test_mixed_case_structural_headings_end_the_exemption(self):
+        self.write(
+            self.fw / "session-latest.md",
+            self.director_first_text("## NOTES FROM DIRECTOR", "## NOTES FROM TASK MASTER"),
+        )
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("notes found: 2, stale: 1", dry.stdout)
+        self.assertIn("2020-01-01 09:00  old note", dry.stdout)
+        self.assertNotIn("standing order", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("hold the line", (self.fw / "session-latest.md").read_text(encoding="utf-8"))
+
+    def test_session_heading_variant_ends_the_exemption(self):
+        self.write(
+            self.fw / "session-latest.md",
+            self.director_first_text("## Notes FROM Director", "## SESSION Notes:"),
+        )
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("notes found: 2, stale: 1", dry.stdout)
+        self.assertIn("2020-01-01 09:00  old note", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual("20200101-0900-old-note.md", archived[0].name)
+
+    def test_fresh_note_under_the_director_section_is_never_swept(self):
+        stamp = (datetime.now() - timedelta(minutes=5)).strftime("%Y-%m-%d %H:%M")
+        text = "\n".join(
+            [
+                "# Agent notes",
+                "",
+                "## Notes FROM Director",
+                "## %s - current directive" % stamp,
+                "keep me",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("stale: 0", dry.stdout)
+        self.assertIn("nothing to archive", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("nothing to archive", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
 
 
 # ---------------------------------------------------------------------------

@@ -97,6 +97,10 @@ def main(argv=None):
         fields = agentics.write_header_field(task_path, "REVIEWED?", "YES!")
         if verdict == agentics_flow.WORK_VERDICT_NO_CHANGES:
             fields = agentics.write_header_field(task_path, "DONE?", "YES!")
+        elif fields.get("DONE?") == "YES!":
+            # A changes-required verdict contradicts DONE? YES!: clear the flag
+            # so the header never claims a finished task the critic reopened.
+            fields = agentics.write_header_field(task_path, "DONE?", "NO!")
 
         if not agentics_flow.header_landed(task_path, verdict):
             print("ERROR: header write did not land", file=sys.stderr)

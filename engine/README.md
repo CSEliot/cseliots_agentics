@@ -34,13 +34,14 @@ python engine/update_status.py "48 - Finish Shader Support" STARTED? YES! --role
   dot, any of `<>:"|?*`, control characters, a Windows reserved device name
   (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`, compared before
   the first dot), or any path component equal to `.humans-only` or `.obsidian`.
-  Task-folder lookup is case-insensitive on Windows filesystems only; on any
-  other filesystem the name must match exactly.
+  Task-folder lookup is case-insensitive on every filesystem (names are
+  lowercased before comparison); on a case-sensitive filesystem two tasks whose
+  names differ only in case are ambiguous, so give each a distinct name.
 - Timestamps are local time in `YYYY-MM-DD HH:MM`.
 - `{project}` is the parent of the framework root. Git checks run there; with
   no repository the advisory checks in `derive_status.py` report `unavailable`
   instead of failing, `gates.py` and `record_review.py`'s `Tree:` hashes need
-  no repository, and `stage_task.py` refuses with `ERROR: no git repo` (exit 2).
+  no repository, and `stage_task.py` refuses with `ERROR: no git repo at {project}` (exit 2).
 - Unsubstituted `{...}` tokens are never written by a script. The only such
   tokens allowed on disk come from the template header (`{subagent_id}`,
   `{state_here}`) until a role replaces them.
@@ -88,7 +89,7 @@ template files are missing (they are named in the error).
 
 ### update_status.py TASK_NAME FIELD VALUE --role ROLE
 
-The only header writer outside the review and closure commands. `FIELD` accepts
+A header writer outside the review and closure commands; `derive_status.py --apply` rewrites the header too. `FIELD` accepts
 both `REVIEWED?` and bare `REVIEWED` forms; `--role` is required
 (`worker`, `critic`, `closer`, `master`).
 
@@ -178,10 +179,17 @@ python engine/stage_task.py TASK_NAME [--execute]
 
 ### stale_notes.py [--execute]
 
-Lists notes in `session-latest.md` older than one hour by heading timestamp.
-`--execute` moves each stale note into `archive/sessions/` as
-`YYYYMMDD-HHMM-<slug>.md` and leaves the rest byte-exact. Headings under
-`## Notes FROM Director` are never treated as notes. A missing
+Reports stale notes in `session-latest.md`: a dated heading is stale when
+older than one hour, while an untimestamped or malformed heading is always
+stale. (`malformed` means a parseable date and time in a wrong shape, or an
+invalid calendar date; a malformed note archives as `<stamp>-<slug>.md` when
+its stamp is a valid date, else as `untimestamped-<slug>.md`.) `--execute`
+moves each stale note into `archive/sessions/` as `YYYYMMDD-HHMM-<slug>.md`
+(or `untimestamped-<slug>.md`) and leaves the rest byte-exact; a filename
+collision silently becomes `<slug>-2.md`. Headings under
+`## Notes FROM Director` are never treated as notes; `## Notes FROM Task Master`
+(any capitalization) is a structural heading, never archived and ending the
+note before it, while the notes beneath it are ordinary notes. A missing
 `session-latest.md` is no notes: the sweep reports `session notes: none` and
 exits 0, moving nothing.
 
@@ -198,19 +206,21 @@ project is running, in any harness — is a planned future capability, not
 prescribed here.
 
 A host that wants always-on sweeping registers the same command with its OS
-scheduler instead. Windows Task Scheduler (the path is this host's install):
+scheduler instead. Windows Task Scheduler (`<framework-root>` is this
+framework's root):
 
 ```
-schtasks /create /f /tn "agentics-stale-notes" /tr "cmd /c py -3 C:/cseliot/1-Development/9-agentics/eliots-agentics/engine/stale_notes.py --execute >> C:/cseliot/1-Development/9-agentics/eliots-agentics/run/stale-notes.log 2>&1" /sc hourly
+schtasks /create /f /tn "agentics-stale-notes" /tr "cmd /c py -3 <framework-root>/engine/stale_notes.py --execute >> <framework-root>/run/stale-notes.log 2>&1" /sc hourly
 ```
 
 The crontab counterpart:
 
 ```
-0 * * * * python3 /path/to/eliots-agentics/engine/stale_notes.py --execute >> /path/to/eliots-agentics/run/stale-notes.log 2>&1
+0 * * * * python3 <framework-root>/engine/stale_notes.py --execute >> <framework-root>/run/stale-notes.log 2>&1
 ```
 
-The sweep is safe to run headless and hourly: the log lives in `run/` (project
+Create the `run/` directory first: the log redirect fails when it does not
+exist. The sweep is safe to run headless and hourly: the log lives in `run/` (project
 scratch), and notes under `## Notes FROM Director` are exempt, so the hourly task
 can never archive standing orders.
 
