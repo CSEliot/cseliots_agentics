@@ -9,8 +9,9 @@ review and closure entries, deriving flags, staging paths, and archiving.
 (`engine/common.md`, `engine/roles/*.md`, `engine/README.md`) and is not touched
 in production: changes go through the review flow. Per-harness mechanics files
 are engine-built-in under `engine/harness/`, one per harness — the running
-harness's file is required by the engine. `user/` holds host-specific data
-(`channels.json`, `tiers.json`, `harness.json`).
+harness's file is required by the engine. `install/` at the framework root is
+user-facing tooling for known harnesses, outside the frozen set. `user/` holds
+host-specific data (`channels.json`, `tiers.json`, `harness.json`).
 `.task_template/` at the framework root is the per-task template, never edited,
 only copied by `create_task.py`. `tasks/`, `archive/`, and `session-latest.md`
 are live state.

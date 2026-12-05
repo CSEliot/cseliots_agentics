@@ -1,0 +1,5 @@
+name: tiers
+version: 1.0.0
+description: "Tier delegation strategy: each delegate_task task may name a `tier` whose row in the Director's tiers.json (AGENTICS_TIERS_FILE overrides the path) decides its model/provider/reasoning; a task without a tier follows the delegation section. Unknown, suspended, or malformed tiers refuse the task with the detail."
+author: CSEliot
+kind: backend

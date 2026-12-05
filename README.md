@@ -26,6 +26,9 @@ name `eliots-agentics`.
   (per-harness mechanics files, one per harness; the running harness's file
   is required by the engine). Not meant to be touched by end users in
   production; changes go through the review flow.
+- `install/` — per-harness installers: user-facing tooling that automates
+  the any-harness short steps for known harnesses. Not frozen engine code,
+  and never required reading: the harness guide remains the manual path.
 - `user/` — functional data that is user specific: `channels.json`
   (notify channels and their live/suspended state),
   `tiers.json` (model tier rows and their classification contracts), and
@@ -46,3 +49,38 @@ A session begins at `engine/roles/roles.md` — the router that names each
 role's reading list and forbids reading another role's file. The engine's
 full command surface is `engine/README.md`; notify channels are driven by
 `engine/notify.py` and `engine/set_channel.py` against `user/channels.json`.
+
+## Installing on Hermes
+
+`install/hermes.py` is the Hermes harness's short path: it does the
+harness-guide rows that can be automated, and prints every action before
+performing any.
+
+```
+py -3 install/hermes.py             # dry run: the plan, nothing touched
+py -3 install/hermes.py --execute   # perform the plan
+```
+
+Then restart the Hermes session: the delegation backend is read at session
+start, so a running session keeps the old one.
+
+Every step is idempotent, so re-running the dry run after a successful
+install is a no-op plan — the backend value is read back before any set,
+so nothing is re-proposed. `--help` lists the other flags
+(`--framework-root`, `--hermes-root`, `--skip-channels`, `--force`,
+`--self-test`).
+
+The seam precondition comes first: `<hermes-root>/plugins/delegation/default/`
+must exist. A Hermes without it predates the delegation-provider plugin
+system, so per-task tier routing cannot work there; the installer refuses
+instead of guessing, and the harness guide covers doing it by hand. The
+tiers backend is copied from `install/plugins/delegation/tiers/` with its
+default data path rewritten to this framework's `user/tiers.json` at
+install time — the shipped payload carries no machine-absolute path.
+
+Channels: the installer seeds a template only when `user/channels.json` is
+still the shipped empty scaffold (`{"channels": []}`) — a Signal row live at
+priority 1 and an ntfy row suspended at priority 2 whose `topic_source` is a
+placeholder to point at your own ntfy conf, then flip live with
+`engine/set_channel.py --role director`. A `channels.json` holding any row
+of yours is never touched, and `--skip-channels` omits the step entirely.
