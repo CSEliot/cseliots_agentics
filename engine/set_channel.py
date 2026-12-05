@@ -35,6 +35,7 @@ def run(argv=None, fw_root=None) -> int:
         raise agentics.TaskError("set_channel is Director-owned")
 
     fw = Path(fw_root) if fw_root is not None else agentics.framework_root(__file__)
+    agentics.ensure_harness(fw)
     expected = agentics_notify.read_channels_text(fw)
     config = agentics_notify.load_config(fw)
 

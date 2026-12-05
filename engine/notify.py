@@ -67,6 +67,7 @@ def _already_relayed(task, kind, sha):
 def run(argv=None, fw_root=None) -> int:
     args = build_parser().parse_args(argv)
     fw = Path(fw_root) if fw_root is not None else agentics.framework_root(__file__)
+    agentics.ensure_harness(fw)
     task = agentics.find_task_dir(fw, args.task_name)
 
     live = agentics_notify.live_channels(agentics_notify.load_channels(fw))

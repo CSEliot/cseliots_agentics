@@ -57,6 +57,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         framework = agentics.framework_root(__file__)
+        agentics.ensure_harness(framework)
         notes_path = framework / NOTES_FILE
         if not notes_path.is_file():
             print("session notes: none (%s does not exist yet)" % notes_path)

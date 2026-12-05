@@ -1,6 +1,6 @@
 # hermes.md
 
-Hermes mechanics for this protocol. The role files carry protocol only; this file maps it onto Hermes. Another harness gets its own file here.
+Hermes mechanics for this protocol. The role files carry protocol only; this file maps it onto Hermes. Per-harness mechanics files live in `engine/harness/<harness_name>.md`; this file is the Hermes one; another harness gets its own file here.
 
 - Dispatch = delegate_task spawn: pass absolute paths and everything a child needs (children see nothing of the parent's conversation). Re-engage = delegate_task continue with the same id — the instance keeps its conversation and benefits from the provider's cached input, so prefer it over a fresh spawn. Replace = spawn fresh.
 - Dispatch contexts must pass the engine scripts' absolute paths — `engine/create_task.py`, `update_status.py`, `update_task.py`, `record_review.py`, `record_closure.py`, `derive_status.py`, `gates.py`, `stage_task.py`, `stale_notes.py`, `archive_task.py`, `notify.py`, `set_channel.py` — plus `engine/README.md`: children see nothing of the parent's conversation, so a relative `engine/` resolves nowhere for them.

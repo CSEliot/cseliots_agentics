@@ -7,9 +7,10 @@ review and closure entries, deriving flags, staging paths, and archiving.
 
 `engine/` holds the frozen Python plus the frozen behavioural md
 (`engine/common.md`, `engine/roles/*.md`, `engine/README.md`) and is not touched
-in production: changes go through the review flow. `harness/` holds
-harness-specific md that users MAY modify — another harness gets its own file
-there. `user/` holds host-specific data (`channels.json`, `tiers.json`).
+in production: changes go through the review flow. Per-harness mechanics files
+are engine-built-in under `engine/harness/`, one per harness — the running
+harness's file is required by the engine. `user/` holds host-specific data
+(`channels.json`, `tiers.json`, `harness.json`).
 `.task_template/` at the framework root is the per-task template, never edited,
 only copied by `create_task.py`. `tasks/`, `archive/`, and `session-latest.md`
 are live state.
@@ -20,6 +21,29 @@ Run every command with the task folder name as it appears under `tasks/`
 ```
 python engine/update_status.py "48 - Finish Shader Support" STARTED? YES! --role worker
 ```
+
+## Harness guard
+
+Every command resolves the running harness and proves its mechanics file exists
+in `engine/harness/` before it does anything else. The name comes from the
+`AGENTICS_HARNESS` environment variable when it is set to a nonempty value, else
+from the `"name"` field of `user/harness.json` when that is a nonempty string.
+
+`engine/harness/<harness_name>.md` must exist before the engine will proceed; it
+describes how that harness dispatches, re-engages, and replaces instances. No
+declaration is refused with:
+
+```
+ERROR: no harness declared: set the AGENTICS_HARNESS environment variable or write {"name": "<harness_name>"} into user/harness.json, then create engine/harness/<harness_name>.md describing how your harness dispatches, re-engages, and replaces instances; refusing to continue until it exists
+```
+
+A declaration whose file is absent is refused with:
+
+```
+ERROR: harness file missing: engine/harness/<harness_name>.md does not exist; refusing to continue until the declared harness has its mechanics file
+```
+
+Both are protocol refusals: exit 2, nothing written.
 
 ## Shared behavior
 

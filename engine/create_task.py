@@ -34,6 +34,7 @@ def run(argv=None) -> int:
     args = parser.parse_args(argv)
 
     fw = agentics.framework_root(__file__)
+    agentics.ensure_harness(fw)
     agentics.check_task_name(args.task_name)
 
     tasks = fw / "tasks"

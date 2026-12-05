@@ -27,6 +27,7 @@ def run(argv=None) -> int:
         raise agentics.TaskError("archive requires --role director")
 
     fw = agentics.framework_root(__file__)
+    agentics.ensure_harness(fw)
     task = agentics.find_task_dir(fw, args.task_name)
     fields = agentics.read_header(task)
     done = fields["DONE?"]

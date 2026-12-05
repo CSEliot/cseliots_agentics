@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
+import os
 import re
 import subprocess
 import sys
@@ -99,6 +101,52 @@ def framework_root(cli_file) -> Path:
 
 def project_root(cli_file) -> Path:
     return framework_root(cli_file).parent
+
+
+# ------------------------------------------------------------ harness guard
+
+HARNESS_ENV = "AGENTICS_HARNESS"
+NO_HARNESS_MESSAGE = (
+    "no harness declared: set the AGENTICS_HARNESS environment variable or "
+    'write {"name": "<harness_name>"} into user/harness.json, then create '
+    "engine/harness/<harness_name>.md describing how your harness dispatches, "
+    "re-engages, and replaces instances; refusing to continue until it exists"
+)
+MISSING_HARNESS_MESSAGE = (
+    "harness file missing: engine/harness/%s.md does not exist; refusing to "
+    "continue until the declared harness has its mechanics file"
+)
+
+
+def harness_name(fw_root):
+    """The running harness's name: the environment override, else the declaration.
+
+    The environment variable wins so a host can run the engine against a
+    harness whose name differs from the checked-in declaration.
+    """
+    override = (os.environ.get(HARNESS_ENV) or "").strip()
+    if override:
+        return override
+    path = Path(fw_root) / "user" / "harness.json"
+    try:
+        declaration = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(declaration, dict):
+        return None
+    name = declaration.get("name")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
+    return None
+
+
+def ensure_harness(fw_root):
+    """Refuse until the declared harness has its mechanics file under engine/harness/."""
+    name = harness_name(fw_root)
+    if name is None:
+        raise TaskError(NO_HARNESS_MESSAGE)
+    if not (Path(fw_root) / "engine" / "harness" / (name + ".md")).is_file():
+        raise TaskError(MISSING_HARNESS_MESSAGE % name)
 
 
 def check_task_name(name) -> None:

@@ -15,16 +15,16 @@ never carries hand-edit instructions for them.
   task into `tasks/` (`python engine/create_task.py "TASK NAME" "<desc>"`
   does the copy). Never edit the template itself.
 - `engine/` — the Python CLIs plus the instructive behavioural md
-  (`engine/common.md`, `engine/roles/`, `engine/README.md`). Not meant to be
-  touched by end users in production; changes go through the review flow.
+  (`engine/common.md`, `engine/roles/`, `engine/README.md`) and `harness/`
+  (per-harness mechanics files, one per harness; the running harness's file
+  is required by the engine). Not meant to be touched by end users in
+  production; changes go through the review flow.
 - `user/` — functional data that is user specific: `channels.json`
   (notify channels and their live/suspended state),
-  `tiers.json` (model tier rows and their classification contracts). Both
-  files ship with empty rows: the Director adds channel rows and tier rows,
-  and the FIRST tier row is the review floor.
-- `harness/` — functional data that is harness specific: `hermes.md`
-  maps the protocol onto the Hermes harness's dispatch mechanics. Users
-  may modify it; another harness gets its own file here.
+  `tiers.json` (model tier rows and their classification contracts), and
+  `harness.json` (declares the running harness's name). `channels.json` and
+  `tiers.json` ship with empty rows: the Director adds channel rows and tier
+  rows, and the FIRST tier row is the review floor.
 - `tasks/` — live task folders, one per open task (`status.md`,
   `task.md`, `task_journal/`).
 - `archive/` — where old tasks and session notes go

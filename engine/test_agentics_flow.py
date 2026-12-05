@@ -84,6 +84,10 @@ class FlowCase(unittest.TestCase):
             if source.exists():
                 shutil.copy2(source, self.engine / name)
         shutil.copy2(ENGINE / "agentics.py", self.engine / "agentics.py")
+        (self.fw / "user").mkdir()
+        (self.fw / "user" / "harness.json").write_bytes(b'{"name": "test"}\n')
+        (self.engine / "harness").mkdir()
+        (self.engine / "harness" / "test.md").write_bytes(b"# test harness\n")
 
     # -- fixtures ---------------------------------------------------------
 

@@ -31,6 +31,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         framework = agentics.framework_root(__file__)
+        agentics.ensure_harness(framework)
         project = framework.parent
         task_path = agentics.task_dir(framework, args.task_name)
         if not task_path.is_dir():

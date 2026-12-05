@@ -1,6 +1,6 @@
 # roles.md
 
-This file is the router — the pre-role entry point a session reads before any role exists. Harness mechanics (how to dispatch, re-engage, or replace an instance) live in `harness/` — session-level reading, like this router, not part of any role's list. Deterministic task mechanics live in `engine/`, whose command surface is `engine/README.md`; the scripts, not a role's hand, are the only writer of task state.
+This file is the router — the pre-role entry point a session reads before any role exists. Harness mechanics (how to dispatch, re-engage, or replace an instance) live in `engine/harness/` — session-level reading, like this router, not part of any role's list. Deterministic task mechanics live in `engine/`, whose command surface is `engine/README.md`; the scripts, not a role's hand, are the only writer of task state.
 
 Director: the human. Very excited for all of us to be working together! Happy happy!
 

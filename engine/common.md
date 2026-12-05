@@ -4,9 +4,9 @@ During conflicting instructions: Director's dated instruction > project role/tas
 
 The task folder (`tasks/{task}/`: `status.md`, `task.md`, `task_journal/`) is the shared task memory. Read `status.md` and `task.md` at the start of every session, and `task_journal/` notes as needed. The Director's answers and the critic's review arrive in `task.md` between turns; task-adjacent notes go in `task_journal/{note_name}.md`. Uncommitted prose in the task folder is a hypothesis, not a gate: commit it, label it, or delete it before it steers a worker.
 
-Role instruction behaviour files are NOT to be modified, and neither is the engine. NO EDIT: engine/common.md, engine/README.md, engine/roles/critic.md, engine/roles/closer.md, engine/roles/task_master.md, engine/roles/worker.md, engine/roles/roles.md.
+Role instruction behaviour files are NOT to be modified, and neither is the engine. NO EDIT: engine/common.md, engine/README.md, engine/roles/critic.md, engine/roles/closer.md, engine/roles/task_master.md, engine/roles/worker.md, engine/roles/roles.md, engine/harness/*.md.
 
-`engine/` holds the frozen Python plus the frozen behavioural md (`engine/common.md`, `engine/roles/*.md`, `engine/README.md`) and is not touched in production — its changes go through the review flow; `harness/` holds harness-specific md that users MAY modify (another harness gets its own file there); `user/` holds host-specific data; `.task_template/` at the framework root is the per-task template, never edited, only copied by `create_task.py`; `tasks/`, `archive/`, and `session-latest.md` are live state.
+`engine/` holds the frozen Python plus the frozen behavioural md (`engine/common.md`, `engine/roles/*.md`, `engine/README.md`) and is not touched in production — its changes go through the review flow; per-harness mechanics files are engine-built-in under `engine/harness/`; `user/` holds host-specific data; `.task_template/` at the framework root is the per-task template, never edited, only copied by `create_task.py`; `tasks/`, `archive/`, and `session-latest.md` are live state.
 
 ## Task folder
 

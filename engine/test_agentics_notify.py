@@ -150,6 +150,9 @@ class NotifyCase(unittest.TestCase):
         shutil.copytree(TEMPLATE, self.fw / ".task_template")
         for name in OWNED_SCRIPTS:
             shutil.copy2(ENGINE / name, self.engine / name)
+        (self.fw / "user" / "harness.json").write_bytes(b'{"name": "test"}\n')
+        (self.engine / "harness").mkdir()
+        (self.engine / "harness" / "test.md").write_bytes(b"# test harness\n")
 
     # -- fixtures ---------------------------------------------------------
 

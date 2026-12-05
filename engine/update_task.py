@@ -64,6 +64,7 @@ def run(argv=None) -> int:
     args = parser.parse_args(argv)
 
     fw = agentics.framework_root(__file__)
+    agentics.ensure_harness(fw)
     task = agentics.find_task_dir(fw, args.task_name)
 
     role = (args.role or "").strip().lower()

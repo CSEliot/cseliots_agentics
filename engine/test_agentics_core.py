@@ -6,6 +6,8 @@ Fixtures are built only inside temporary directories.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -141,7 +143,15 @@ class FixtureCase(unittest.TestCase):
             shutil.copy2(HERE / name, self.fw / "engine" / name)
         (self.fw / "tasks").mkdir()
         (self.fw / "archive" / "tasks").mkdir(parents=True)
+        self._build_harness()
         self._build_template()
+
+    def _build_harness(self):
+        """Declare the running harness and ship its mechanics file."""
+        (self.fw / "user").mkdir()
+        (self.fw / "user" / "harness.json").write_bytes(b'{"name": "test"}\n')
+        (self.fw / "engine" / "harness").mkdir()
+        (self.fw / "engine" / "harness" / "test.md").write_bytes(b"# test harness\n")
 
     def _build_template(self):
         tpl = self.fw / ".task_template"
@@ -374,6 +384,78 @@ class TaskNameTests(unittest.TestCase):
         self.assertEqual(agentics.task_dir(root, "A Task"), root / "tasks" / "A Task")
         with self.assertRaises(agentics.TaskError):
             agentics.task_dir(root, "../escape")
+
+
+class HarnessGuardTests(unittest.TestCase):
+    """The declared harness must have its mechanics file before any work runs."""
+
+    NO_DECLARATION = (
+        "no harness declared: set the AGENTICS_HARNESS environment variable or "
+        'write {"name": "<harness_name>"} into user/harness.json, then create '
+        "engine/harness/<harness_name>.md describing how your harness dispatches, "
+        "re-engages, and replaces instances; refusing to continue until it exists"
+    )
+    MISSING_FILE = (
+        "harness file missing: engine/harness/%s.md does not exist; refusing to "
+        "continue until the declared harness has its mechanics file"
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.fw = Path(self._tmp.name) / "fw"
+        (self.fw / "user").mkdir(parents=True)
+        (self.fw / "engine" / "harness").mkdir(parents=True)
+        self._saved = os.environ.pop("AGENTICS_HARNESS", None)
+        self.addCleanup(self._restore_env)
+
+    def _restore_env(self):
+        os.environ.pop("AGENTICS_HARNESS", None)
+        if self._saved is not None:
+            os.environ["AGENTICS_HARNESS"] = self._saved
+
+    def declare(self, name="test"):
+        path = self.fw / "user" / "harness.json"
+        path.write_bytes(json.dumps({"name": name}).encode("utf-8"))
+        return path
+
+    def ship(self, name="test"):
+        path = self.fw / "engine" / "harness" / (name + ".md")
+        path.write_bytes(b"# mechanics\n")
+        return path
+
+    def test_no_declaration_refused(self):
+        self.assertIsNone(agentics.harness_name(self.fw))
+        with self.assertRaises(agentics.TaskError) as caught:
+            agentics.ensure_harness(self.fw)
+        self.assertEqual(self.NO_DECLARATION, str(caught.exception))
+        self.assertIn("user/harness.json", str(caught.exception))
+
+    def test_declared_name_without_its_file_refused(self):
+        self.declare("hermes")
+        self.assertEqual("hermes", agentics.harness_name(self.fw))
+        with self.assertRaises(agentics.TaskError) as caught:
+            agentics.ensure_harness(self.fw)
+        self.assertEqual(self.MISSING_FILE % "hermes", str(caught.exception))
+        self.assertIn("engine/harness/hermes.md", str(caught.exception))
+
+    def test_declared_name_with_its_file_passes(self):
+        self.declare("test")
+        self.ship("test")
+        self.assertEqual("test", agentics.harness_name(self.fw))
+        self.assertIsNone(agentics.ensure_harness(self.fw))
+
+    def test_environment_overrides_the_declaration(self):
+        self.declare("from-json")
+        self.ship("test")
+        os.environ["AGENTICS_HARNESS"] = "test"
+        self.assertEqual("test", agentics.harness_name(self.fw))
+        self.assertIsNone(agentics.ensure_harness(self.fw))
+
+        os.environ["AGENTICS_HARNESS"] = "absent"
+        with self.assertRaises(agentics.TaskError) as caught:
+            agentics.ensure_harness(self.fw)
+        self.assertEqual(self.MISSING_FILE % "absent", str(caught.exception))
 
 
 class MatrixTests(unittest.TestCase):
