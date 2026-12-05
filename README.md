@@ -1,10 +1,14 @@
-# eliots-agentics
+# CSEliot's Agentics
+
+Cross-Harness Professional Software Development
 
 The task protocol framework: the Python engine owns deterministic task
 state, md role prompts carry judgment, and data files carry host and
 harness facts. Engine scripts are the only writers of `status.md`
 headers, review and closure records, and session-note moves; the md
-never carries hand-edit instructions for them.
+never carries hand-edit instructions for them. Fresh installs live as
+`cseliots_agentics/`; this checkout still carries the legacy folder
+name `eliots-agentics`.
 
 ## Intentional structure
 
