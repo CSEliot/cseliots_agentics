@@ -6,7 +6,10 @@ The task protocol framework: the Python engine owns deterministic task
 state, md role prompts carry judgment, and data files carry host and
 harness facts. Engine scripts are the only writers of `status.md`
 headers, review and closure records, and session-note moves; the md
-never carries hand-edit instructions for them. Fresh installs live as
+never carries hand-edit instructions for them. Works on any harness out of the
+box; where a harness offers more — per-task model routing, per-child model
+reporting — the protocol uses it, and the harness guide is the short path to
+declaring support for a new one. Fresh installs live as
 `cseliots_agentics/`; this checkout still carries the legacy folder
 name `eliots-agentics`.
 
