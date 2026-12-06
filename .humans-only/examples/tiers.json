@@ -1,0 +1,20 @@
+{
+  "tiers": [
+    {
+      "tier": "large",
+      "use_when": "multi-file, subsystem, or research-heavy work",
+      "model": "hy4",
+      "provider": "opencode-go",
+      "reasoning": "high",
+      "state": "live"
+    },
+    {
+      "tier": "small",
+      "use_when": "single-file, contained change",
+      "model": "hy4-flash",
+      "provider": "opencode-go",
+      "reasoning": "high",
+      "state": "live"
+    }
+  ]
+}
