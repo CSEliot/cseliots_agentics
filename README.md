@@ -50,11 +50,32 @@ role's reading list and forbids reading another role's file. The engine's
 full command surface is `engine/README.md`; notify channels are driven by
 `engine/notify.py` and `engine/set_channel.py` against `user/channels.json`.
 
+## Installation
+
+Any harness, three steps:
+
+1. Place the framework: copy the distribution's contents to
+   `<your-project>/cseliots_agentics/`. Live state (`tasks/`, `archive/`,
+   `run/`, `session-latest.md`) is created on first use — a distribution
+   never carries it.
+2. Declare your harness: set the `AGENTICS_HARNESS` environment variable
+   or write `user/harness.json` as `{"name": "<harness_name>"}`. The
+   engine refuses every command until the declared harness's mechanics
+   file exists.
+3. Author `engine/harness/<harness_name>.md` describing how your harness
+   dispatches, re-engages, and replaces instances — the make-harness
+   guide walks an LLM through it.
+
+For Hermes, the shipped declaration (`user/harness.json` names `hermes`)
+and mechanics file (`engine/harness/hermes.md`) already satisfy steps 2
+and 3: the framework works immediately after step 1, and the next section
+automates the Hermes extras.
+
 ## Installing on Hermes
 
-`install/hermes.py` is the Hermes harness's short path: it does the
-harness-guide rows that can be automated, and prints every action before
-performing any.
+`install/hermes.py` automates the Hermes harness's short-path rows: the
+per-task tier routing backend and the channels template. It prints every
+action before performing any.
 
 ```
 py -3 install/hermes.py             # dry run: the plan, nothing touched
