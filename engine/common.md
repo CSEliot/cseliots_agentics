@@ -15,7 +15,7 @@ Role instruction behaviour files are NOT to be modified, and neither is the engi
 | what changes | script |
 | --- | --- |
 | a new task folder copied from `.task_template/` | `create_task.py TASK_NAME DESCRIPTION` |
-| a header field — `STARTED?` `CLARIFIED?` `HISTORY?` `WORKER:` `OTHER:`, and `REVIEWED?` except the critic's own write | `update_status.py TASK FIELD VALUE --role ROLE` |
+| a header field — `STARTED?` `CLARIFIED?` `HISTORY?` `WORKER:` `OTHER:`, and `REVIEWED?` (only `NO!` via worker or Closer, `IN-PROCESS!` via master; `YES!` is never written here) | `update_status.py TASK FIELD VALUE --role ROLE` |
 | `### Description`, `## Relevant History`, `## Clarification Q&A`, your reply under a review, journal notes | `update_task.py TASK SECTION TEXT [--role ROLE] [--journal NAME]` |
 | the critic's `### Work Review` entry, its `Tree:` manifest, `REVIEWED? YES!`, `DONE? YES!` | `record_review.py TASK VERDICT [--findings TEXT] [--paths PATH ...]` |
 | the Closer's `### Closure Review` entry and `DONE? FAILED!` | `record_closure.py TASK VERDICT --reasoning TEXT` |
@@ -47,7 +47,7 @@ The header is evidence, not assertion: `derive_status.py` re-derives every flag 
 Never read, write, list, or stage `{project}/eliots-agentics/.humans-only/`.
 Historical tasks and session notes (for research) available at `{project}/eliots-agentics/archive/tasks/` and `{project}/eliots-agentics/archive/sessions/`.
 
-Every note in `session-latest.md` is an H2 heading with a local timestamp, and its body spans to the next `## ` H2 of any kind. A dated heading has the exact shape `## YYYY-MM-DD HH:MM - <title>` — local date, one space, local time, the literal ` - `, then the title, so date and title are value-separated for any archiver — and is stale when older than one hour, archiving as `<stamp>-<slug>.md`. A malformed heading (a parseable date and time in a wrong shape, or an invalid calendar date) is always stale, is tagged malformed, and archives as `<stamp>-<slug>.md` when the stamp is a valid date, else `untimestamped-<slug>.md`. An untimestamped heading (no parseable stamp) is always stale and archives as `untimestamped-<slug>.md`. `## Notes FROM Director` and `## Notes FROM Task Master` (any capitalization) are structural section headings, never archived and ending the note before them; notes under `## Notes FROM Director` are never archived, while notes under `## Notes FROM Task Master` are ordinary notes.
+Every note in `session-latest.md` is an H2 heading with a local timestamp, and its body spans to the next `## ` H2 of any kind. A dated heading has the exact shape `## YYYY-MM-DD HH:MM - <title>` — local date, one space, local time, the literal ` - `, then the title, so date and title are value-separated for any archiver — and is stale when older than one hour, archiving as `<stamp>-<slug>.md`. A malformed heading (a parseable date and time in a wrong shape, or an invalid calendar date) is always stale, is tagged malformed, and archives as `<stamp>-<slug>.md` when the stamp is a valid date, else `untimestamped-<slug>.md`. An untimestamped heading (no parseable stamp) is always stale and archives as `untimestamped-<slug>.md`. Any `## Notes FROM ...` heading (any capitalization) and `## Session` are structural section headings, never archived and ending the note before them; notes under `## Notes FROM Director` are never archived, while notes under any other Notes section are ordinary notes.
 
 ## Work
 

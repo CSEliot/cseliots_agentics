@@ -211,10 +211,11 @@ invalid calendar date; a malformed note archives as `<stamp>-<slug>.md` when
 its stamp is a valid date, else as `untimestamped-<slug>.md`.) `--execute`
 moves each stale note into `archive/sessions/` as `YYYYMMDD-HHMM-<slug>.md`
 (or `untimestamped-<slug>.md`) and leaves the rest byte-exact; a filename
-collision silently becomes `<slug>-2.md`. Headings under
-`## Notes FROM Director` are never treated as notes; `## Notes FROM Task Master`
-(any capitalization) is a structural heading, never archived and ending the
-note before it, while the notes beneath it are ordinary notes. A missing
+collision silently becomes `<stamp>-<slug>-2.md`. Any `## Notes FROM ...`
+heading (any capitalization) and `## Session` are structural headings,
+never treated as notes and ending the note before them; notes under
+`## Notes FROM Director` are never archived, while the notes beneath
+other Notes sections are ordinary notes. A missing
 `session-latest.md` is no notes: the sweep reports `session notes: none` and
 exits 0, moving nothing.
 

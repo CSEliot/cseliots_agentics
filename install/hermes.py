@@ -81,7 +81,7 @@ TIERS_PLACEHOLDER = "__AGENTICS_TIERS_FILE__"
 TIERS_PATH_PREFIX = "DEFAULT_TIERS_FILE = Path("
 
 #: How long one `hermes` invocation may take before it is abandoned.
-COMMAND_TIMEOUT = 60
+COMMAND_TIMEOUT = 180
 
 #: A UTF-8 byte-order mark, preserved when a file already carries one.
 BOM = b"\xef\xbb\xbf"

@@ -82,5 +82,5 @@ Channels: the installer seeds a template only when `user/channels.json` is
 still the shipped empty scaffold (`{"channels": []}`) — a Signal row live at
 priority 1 and an ntfy row suspended at priority 2 whose `topic_source` is a
 placeholder to point at your own ntfy conf, then flip live with
-`engine/set_channel.py --role director`. A `channels.json` holding any row
+`engine/set_channel.py ntfy live --role director`. A `channels.json` holding any row
 of yours is never touched, and `--skip-channels` omits the step entirely.
