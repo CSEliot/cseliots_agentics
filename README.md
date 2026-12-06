@@ -43,7 +43,9 @@ roles relay to you, and sign off on closures.
 2. Run `py -3 install/setup.py`. The wizard asks which harness you
    run, which model runs your orchestrator session, and which models
    run your large and small tasks. It writes `user/harness.json` and
-   `user/tiers.json` with your answers.
+   `user/tiers.json` with your answers. On Hermes it also runs
+   `hermes config set delegation.model <your answer>` for the
+   orchestrator model, after showing you the command.
 3. If `engine/harness/<your-harness>.md` does not exist, the engine
    refuses every command until it does. That file tells an AI session
    how your harness spawns, resumes, and replaces subagents. The
