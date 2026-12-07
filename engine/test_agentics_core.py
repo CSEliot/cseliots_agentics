@@ -30,6 +30,7 @@ ENGINE_FILES = (
     "update_status.py",
     "update_task.py",
     "archive_task.py",
+    "mods.py",
 )
 
 TEMPLATE_STATUS = (
@@ -961,6 +962,155 @@ class GitTests(unittest.TestCase):
             ).stdout.strip()
             self.assertEqual(agentics.git_blob_hash(sample), expected)
             self.assertTrue(agentics.is_git_repo(root))
+
+
+REFERENCE_MOD_JSON = """{
+  "name": "sbox-automation",
+  "target roles": [
+\t{
+\t\t"name": "critic",
+\t\t"when to use": "when headfull visual confirmation is needed."
+\t},
+\t{
+\t\t"name": "task_master",
+\t\t"when to use": "when critic's headfull visual tests aren't completely confident."
+\t}
+  ],
+  "Description": "Automating headfull task verification. See README.md for usage."
+}
+"""
+
+
+def mod_document(name, roles=(("critic", "when the work needs a visual check."),), description="A demo mod."):
+    return {
+        "name": name,
+        "target roles": [{"name": role, "when to use": clause} for role, clause in roles],
+        "Description": description,
+    }
+
+
+class ModsTests(FixtureCase):
+    """Discovery of user/mods/<name>/mod.json: listing, filtering, refusals."""
+
+    def add_mod(self, name, payload):
+        folder = self.fw / "user" / "mods" / name
+        folder.mkdir(parents=True, exist_ok=True)
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        (folder / "mod.json").write_bytes(text.encode("utf-8"))
+        return folder
+
+    def label(self, name):
+        return "user/mods/%s/mod.json" % name
+
+    def assert_refused(self, name, payload, *needles):
+        self.add_mod(name, payload)
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(self.label(name), result.stderr)
+        for needle in needles:
+            self.assertIn(needle, result.stderr)
+        return result
+
+    def test_no_mods_directory_is_no_mods(self):
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "no mods installed\n")
+
+    def test_empty_mods_directory_is_no_mods(self):
+        (self.fw / "user" / "mods").mkdir()
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "no mods installed\n")
+
+    def test_reference_mod_is_listed_with_its_role_lines(self):
+        self.add_mod("sbox-automation", REFERENCE_MOD_JSON)
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "mod: sbox-automation (user/mods/sbox-automation)\n"
+            "  Description: Automating headfull task verification. See README.md for usage.\n"
+            "  critic: when headfull visual confirmation is needed.\n"
+            "  task_master: when critic's headfull visual tests aren't completely confident.\n",
+        )
+
+    def test_mods_are_listed_in_folder_order(self):
+        self.add_mod("zeta", mod_document("zeta"))
+        self.add_mod("alpha", mod_document("alpha"))
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(result.stdout.index("mod: alpha"), result.stdout.index("mod: zeta"))
+
+    def test_role_filter_keeps_only_targeted_mods(self):
+        self.add_mod("alpha", mod_document("alpha", roles=[("critic", "for visual checks.")]))
+        self.add_mod("beta", mod_document("beta", roles=[("worker", "for headless builds.")]))
+        result = self.run_cli("mods.py", "--role", "critic")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("mod: alpha", result.stdout)
+        self.assertNotIn("mod: beta", result.stdout)
+
+    def test_role_filter_with_no_match_reports_none(self):
+        self.add_mod("alpha", mod_document("alpha", roles=[("critic", "for visual checks.")]))
+        result = self.run_cli("mods.py", "--role", "closer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "no mods target role closer\n")
+
+    def test_unknown_role_argument_is_refused(self):
+        result = self.run_cli("mods.py", "--role", "reviewer")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("ERROR", result.stderr)
+
+    def test_unknown_key_is_refused(self):
+        data = mod_document("demo")
+        data["extra"] = "x"
+        self.assert_refused("demo", data, 'unknown key "extra"')
+
+    def test_missing_key_is_refused(self):
+        data = mod_document("demo")
+        del data["Description"]
+        self.assert_refused("demo", data, 'missing key "Description"')
+
+    def test_bad_role_name_is_refused(self):
+        data = mod_document("demo", roles=[("reviewer", "for reviews.")])
+        self.assert_refused("demo", data, '"name" must be one of')
+
+    def test_name_folder_mismatch_is_refused(self):
+        self.assert_refused("demo", mod_document("other"), 'but the folder is "demo"')
+
+    def test_wrong_type_is_refused(self):
+        data = mod_document("demo")
+        data["target roles"] = "critic"
+        self.assert_refused("demo", data, '"target roles" must be a list')
+
+    def test_empty_target_roles_is_refused(self):
+        self.assert_refused("demo", mod_document("demo", roles=[]), "must not be empty")
+
+    def test_entry_without_both_keys_is_refused(self):
+        data = mod_document("demo")
+        data["target roles"] = [{"name": "critic"}]
+        self.assert_refused("demo", data, 'is missing "when to use"')
+
+    def test_invalid_json_is_refused(self):
+        self.assert_refused("demo", "{ not json", "invalid JSON")
+
+    def test_every_violation_is_reported(self):
+        data = mod_document("demo")
+        data["extra"] = "x"
+        del data["name"]
+        result = self.assert_refused("demo", data)
+        self.assertIn('unknown key "extra"', result.stderr)
+        self.assertIn('missing key "name"', result.stderr)
+
+    def test_valid_mods_list_before_a_failure(self):
+        self.add_mod("alpha", mod_document("alpha"))
+        data = mod_document("beta")
+        data["target roles"] = [{"name": "nobody", "when to use": "never."}]
+        self.add_mod("beta", data)
+        result = self.run_cli("mods.py")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("mod: alpha", result.stdout)
+        self.assertNotIn("mod: beta", result.stdout)
+        self.assertIn(self.label("beta"), result.stderr)
 
 
 class HelpTests(unittest.TestCase):

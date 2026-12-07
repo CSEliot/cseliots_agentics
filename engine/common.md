@@ -2,7 +2,7 @@
 
 During conflicting instructions: Director's dated instruction > project role/task files > skills > global defaults
 
-The task folder (`tasks/{task}/`: `status.md`, `task.md`, `task_journal/`) is the shared task memory. Read `status.md` and `task.md` at the start of every session, and `task_journal/` notes as needed. The Director's answers and the critic's review arrive in `task.md` between turns; task-adjacent notes go in `task_journal/{note_name}.md`. Uncommitted prose in the task folder is a hypothesis, not a gate: commit it, label it, or delete it before it steers a worker.
+The task folder (`tasks/{task}/`: `status.md`, `task.md`, `task_journal/`) is the shared task memory. Read `status.md` and `task.md` at the start of every session, and `task_journal/` notes as needed. Mods are part of that session-start reading: `python engine/mods.py` lists the installed mods under `user/mods/`, and a mod targeting your role is read before the work starts. The Director's answers and the critic's review arrive in `task.md` between turns; task-adjacent notes go in `task_journal/{note_name}.md`. Uncommitted prose in the task folder is a hypothesis, not a gate: commit it, label it, or delete it before it steers a worker.
 
 Role instruction behaviour files are NOT to be modified, and neither is the engine. NO EDIT: engine/common.md, engine/README.md, engine/roles/critic.md, engine/roles/closer.md, engine/roles/task_master.md, engine/roles/worker.md, engine/roles/roles.md, engine/harness/*.md.
 

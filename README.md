@@ -22,7 +22,8 @@ roles relay to you, and sign off on closures.
   frozen. Do not edit it in production.
 - `user/` holds your data: `harness.json` names your harness,
   `tiers.json` holds your model tiers, `channels.json` holds your
-  notify channels.
+  notify channels, `mods/` holds drop-in tools surfaced by
+  `engine/mods.py`.
 - `.task_template/` is the template every new task copies. Do not edit
   it; `create_task.py` copies it for you.
 - `tasks/` holds live task folders, one per open task.
@@ -89,5 +90,5 @@ Hermes checkout predates the delegation-plugin seam
 An AI session begins at `engine/roles/roles.md`, the role router. The
 full command surface is `engine/README.md`.
 
-One naming note: this checkout still carries the legacy folder name
-`eliots-agentics`. Fresh installs use `cseliots_agentics/`.
+One naming note: this checkout lives at `cseliots-agentics/`;
+fresh installs use `cseliots_agentics/`.

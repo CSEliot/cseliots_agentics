@@ -302,6 +302,54 @@ destination.
 python engine/archive_task.py TASK_NAME --role director
 ```
 
+## Mods
+
+A mod is a drop-in tool for a role: a folder `user/mods/<name>/` carrying a
+`mod.json` that names the roles it targets and when each should reach for it.
+The engine only discovers mods: `mods.py` lists what is installed, and the
+engine never imports, executes, or writes a mod. The tool runs only when the
+Director or a role chooses to run it; a role reads the mod's own `README.md`
+before working with it.
+
+The manifest's keys are exactly these, casing included:
+
+```json
+{
+  "name": "<the mod folder's name>",
+  "target roles": [
+    {"name": "critic", "when to use": "<short clause>"},
+    {"name": "task_master", "when to use": "<short clause>"}
+  ],
+  "Description": "<one line: what the mod does and where its README is>"
+}
+```
+
+`name` must equal the folder name; `target roles` is a non-empty list whose
+entries each carry a `name` from `task_master`, `worker`, `critic`, `closer`
+and a non-empty `when to use` clause; `Description` is a non-empty string. Any
+other key, a missing key, an empty value, an unknown role name, a wrong type,
+or a `name` that differs from the folder is a data error: every violation is
+reported against its file and the command exits 2.
+
+### mods.py [--role ROLE]
+
+Lists every installed mod, sorted by folder name: a header naming the mod and
+its folder, its `Description`, then one line per target role with its
+when-to-use clause. `--role` shows only the mods that target that role; with
+no match it prints `no mods target role ROLE`. No `user/mods/` directory, or
+no `mod.json` under it, prints `no mods installed`. Read-only: it writes
+nothing. Exit is `0` on a clean listing, `2` on any data error, and `3` on an
+unexpected failure.
+
+```
+python engine/mods.py
+python engine/mods.py --role worker
+```
+
+To create a mod: make `user/mods/<name>/`, write its `mod.json` with the four
+keys above and `name` set to `<name>`, and put the tool plus its `README.md`
+(usage, requirements, the evidence it produces) in the same folder.
+
 ## Library use
 
 `agentics.py` is the shared core: header parse/format, byte-preserving reads and

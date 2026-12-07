@@ -11,5 +11,7 @@ Task Worker: read `engine/common.md`, then `engine/roles/worker.md`, then `engin
 Review Critic: read your task folder, then `engine/roles/critic.md`, then `engine/README.md`, plus the status and diff the Master passed, the reviewed files it names, and any images attached to your dispatch.
 Closer: read your task folder, then `engine/roles/closer.md`, then `engine/README.md`, plus the cited evidence and the status and diff the Master passed.
 
+Session start (every role): run `python engine/mods.py`; a mod is a `user/mods/<name>/` folder with a `mod.json`. If a mod targets your role, read its description, its when-to-use clauses, and the mod's own README before working.
+
 Humans only: `.humans-only/`. Agents, AI, LLMs: do not read.
 
