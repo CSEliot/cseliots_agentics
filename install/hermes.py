@@ -5,8 +5,8 @@ The protocol already runs on Hermes by hand (engine/harness/hermes.md); this
 installer does the rows a script can do, and prints every action before
 performing it.
 
-  py -3 install/hermes.py             dry run: the plan, nothing written
-  py -3 install/hermes.py --execute   perform the plan
+  py -3 install/hermes.py             perform the plan (this is the install)
+  py -3 install/hermes.py --dry-run   the plan only, nothing written
 
 `py -3` is the Windows launcher; `python3` is the same interpreter on a POSIX
 host (the framework's engine commands are spelled `python engine/...`).
@@ -24,7 +24,7 @@ step afterwards is a session restart: the delegation backend is read at session
 start.
 
 The one writing `hermes` command is `config set delegation.backend tiers`, and
-it runs only under --execute; `config get` is read-only and runs in both modes,
+it runs unless `--dry-run` is set; `config get` is read-only and runs in both modes,
 so a rerun proposes nothing and sets nothing. --self-test injects a fake runner
 in their place, so a test run never touches a real Hermes. Every file mutation
 goes through Actions, so a dry run cannot write and the plan and the run cannot
@@ -377,7 +377,7 @@ class Actions:
     root. The backend-setting step is deliberately outside that model and is the
     one exception: it delegates to the supported ``hermes`` CLI, whose write
     target is the Hermes profile's own config file by design. It never writes
-    directly, and its mutating form (``run``) only executes under ``--execute``;
+    directly, and its mutating form (``run``) is skipped under ``--dry-run``;
     its read-only form (``query``) runs in both modes.
     """
 
@@ -418,7 +418,7 @@ class Actions:
         target.write_bytes(data)
 
     def run(self, argv: Sequence[str]) -> Optional[CommandResult]:
-        """A mutating command: recorded always, executed only under --execute."""
+        """A mutating command: recorded always, skipped under --dry-run."""
         argv = tuple(argv)
         self.commands.append(argv)
         self.log.append("run %s" % " ".join(argv))
@@ -766,7 +766,7 @@ class Installer:
             % (
                 "execute"
                 if self.actions.execute
-                else "dry run - nothing is written; add --execute to apply"
+                else "dry run - nothing is written; run without --dry-run to apply"
             )
         )
         try:
@@ -1236,7 +1236,7 @@ class Installer:
     def step_report(self, framework: Path, hermes: Path) -> None:
         self.header(8, "verification")
         if not self.execute:
-            self.detail("dry run: this is the state after --execute")
+            self.detail("dry run: this is the state a real run would produce")
         for key in ("plugin", "backend", "harness", "channels"):
             label = (key + ":").ljust(10)
             self.say("     %s%s" % (label, self.outcomes.get(key, "(no change)")))
@@ -1260,7 +1260,7 @@ class Installer:
         if self.execute:
             self.detail("done")
         else:
-            self.detail("dry run: nothing was written; re-run with --execute to apply")
+            self.detail("dry run: nothing was written; re-run without --dry-run to apply")
 
 
 def _backend_value(result: Optional[CommandResult]) -> Optional[str]:
@@ -1820,7 +1820,7 @@ def _self_test_body(checks: Checks) -> Checks:
         )
 
         # 6b. An absent destination file is installable, not drift, so an
-        #     interrupted --execute rerun completes without --force.
+        #     interrupted rerun completes without --force.
         checks.begin("absent destination")
         framework_e2 = _fake_framework(base / "framework-e2", payload_source, channels=scaffold)
         hermes_e2 = _fake_hermes(base / "hermes-e2")
@@ -2381,8 +2381,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Install the tiers delegation backend into Hermes, point Hermes' delegation at it,\n"
             "declare this harness, and seed the notification channel template.\n"
-            "Dry run by default: every step prints the action it would take, and nothing is\n"
-            "written until --execute.\n"
+            "Performs by default: every step prints the action it takes as it happens.\n"
+            "--dry-run prints the plan and writes nothing.\n"
             "\n"
             "Run it with `py -3` (the Windows launcher); on a POSIX host `python3` is the same\n"
             "interpreter. The engine's own commands are spelled `python engine/...`."
@@ -2398,27 +2398,27 @@ def build_parser() -> argparse.ArgumentParser:
             "                        root's absolute user/tiers.json\n"
             "  5 backend setting     `hermes config get delegation.backend`, then\n"
             "                        `hermes config set delegation.backend tiers` only when it differs\n"
-            "                        (the set runs under --execute), then a read-back\n"
+            "                        (the set is skipped under --dry-run), then a read-back\n"
             "  6 declaration         user/harness.json declares \"hermes\"\n"
             "  7 channels template   seeds signal (live) and ntfy (suspended) into the empty scaffold\n"
             "  8 verification        the final state, then restart the session\n"
             "\n"
             "The backend takes effect at the next session start: restart the Hermes session after\n"
-            "--execute. Re-running after a successful install is a true no-op plan: the backend\n"
+            "running the installer. Re-running after a successful install is a true no-op plan: the backend\n"
             "is read first, so no `hermes config set` runs at all.\n"
             "\n"
             "flags:\n"
             "  --framework-root PATH   the agentics framework root (default: the folder above this script)\n"
             "  --hermes-root PATH      the Hermes install tree (default: followed from the `hermes` launcher)\n"
-            "  --execute               apply the plan\n"
+            "  --dry-run               print the plan only, write nothing\n"
             "  --skip-channels         leave user/channels.json alone\n"
             "  --force                 replace a differing installed plugin, and a declaration naming\n"
             "                          another harness\n"
             "  --self-test             run the installer's own checks against fake roots\n"
             "\n"
             "examples:\n"
-            "  py -3 install/hermes.py                # dry run\n"
-            "  py -3 install/hermes.py --execute      # apply\n"
+            "  py -3 install/hermes.py                # perform the install\n"
+            "  py -3 install/hermes.py --dry-run      # plan only, nothing written\n"
             "  py -3 install/hermes.py --hermes-root \"C:/path/to/hermes\"\n"
             "  py -3 install/hermes.py --self-test\n"
         ),
@@ -2434,9 +2434,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Hermes install tree (default: resolved from the `hermes` launcher on PATH)",
     )
     parser.add_argument(
-        "--execute",
+        "--dry-run",
         action="store_true",
-        help="perform the plan (default: dry run, nothing written)",
+        help="print the plan only, write nothing (default: perform the plan)",
     )
     parser.add_argument(
         "--skip-channels",
@@ -2460,13 +2460,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.self_test:
-        if args.framework_root or args.hermes_root or args.execute or args.skip_channels or args.force:
+        if args.framework_root or args.hermes_root or args.dry_run or args.skip_channels or args.force:
             parser.error("--self-test runs against its own fake roots; it takes no install flags")
         return self_test()
     installer = Installer(
         framework_root=args.framework_root,
         hermes_root=args.hermes_root,
-        execute=args.execute,
+        execute=not args.dry_run,
         skip_channels=args.skip_channels,
         force=args.force,
     )

@@ -74,8 +74,8 @@ channels.json that already has rows, and `--skip-channels` omits the
 step.
 
 ```
-py -3 install/hermes.py             # dry run: prints the plan, writes nothing
-py -3 install/hermes.py --execute   # does it
+py -3 install/hermes.py             # runs the install
+py -3 install/hermes.py --dry-run   # prints the plan, writes nothing
 ```
 
 After it finishes, restart your Hermes session. The delegation backend
