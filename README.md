@@ -58,8 +58,9 @@ copy.
 
 ## Installing on Hermes
 
-`py -3 install/hermes.py` installs two things into your Hermes and
-prints every action before doing it:
+`py -3 install/hermes.py --profile NAME` installs two things into your Hermes and
+prints every action before doing it. The profile selects which Hermes profile's
+config the switch is written to (say `default` for the default profile):
 
 1. The tier-routing plugin (`plugins/delegation/tiers/`), wired to this
    framework's `user/tiers.json`. This is what makes per-task model
@@ -74,8 +75,8 @@ channels.json that already has rows, and `--skip-channels` omits the
 step.
 
 ```
-py -3 install/hermes.py             # runs the install
-py -3 install/hermes.py --dry-run   # prints the plan, writes nothing
+py -3 install/hermes.py --profile NAME             # runs the install
+py -3 install/hermes.py --profile NAME --dry-run   # prints the plan, writes nothing
 ```
 
 After it finishes, restart your Hermes session. The delegation backend

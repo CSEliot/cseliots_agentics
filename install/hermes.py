@@ -5,8 +5,12 @@ The protocol already runs on Hermes by hand (engine/harness/hermes.md); this
 installer does the rows a script can do, and prints every action before
 performing it.
 
-  py -3 install/hermes.py             perform the plan (this is the install)
-  py -3 install/hermes.py --dry-run   the plan only, nothing written
+  py -3 install/hermes.py --profile NAME             perform the plan (this is the install)
+  py -3 install/hermes.py --profile NAME --dry-run   the plan only, nothing written
+
+The profile is required: --profile NAME selects which Hermes profile's config
+the backend switch is written to, and there is no default (say 'default' for
+the default profile).
 
 `py -3` is the Windows launcher; `python3` is the same interpreter on a POSIX
 host (the framework's engine commands are spelled `python engine/...`).
@@ -23,7 +27,7 @@ untouched user/channels.json, and print the verification summary. The manual
 step afterwards is a session restart: the delegation backend is read at session
 start.
 
-The one writing `hermes` command is `config set delegation.backend tiers`, and
+The one writing `hermes` command is `--profile NAME config set delegation.backend tiers`, and
 it runs unless `--dry-run` is set; `config get` is read-only and runs in both modes,
 so a rerun proposes nothing and sets nothing. --self-test injects a fake runner
 in their place, so a test run never touches a real Hermes. Every file mutation
@@ -34,6 +38,7 @@ diverge.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -58,8 +63,29 @@ SEAM_GUIDE_URL = (
 
 BACKEND_SETTING = "delegation.backend"
 BACKEND_NAME = "tiers"
-CONFIG_GET_ARGV = ("hermes", "config", "get", BACKEND_SETTING)
-CONFIG_SET_ARGV = ("hermes", "config", "set", BACKEND_SETTING, BACKEND_NAME)
+
+#: The exact refusal printed (stderr) when no --profile is given.
+PROFILE_REQUIRED_LINE = "profile name required, if default say 'default'"
+
+
+def validate_profile(profile):
+    """A legal profile name: a non-empty string with no whitespace."""
+    if not isinstance(profile, str) or not profile or any(ch.isspace() for ch in profile):
+        raise Refusal(
+            "invalid --profile %r: the profile name must be non-empty with no whitespace"
+            % (profile,)
+        )
+    return profile
+
+
+def config_get_argv(profile):
+    """The read-only config-get argv for one profile."""
+    return ("hermes", "--profile", profile, "config", "get", BACKEND_SETTING)
+
+
+def config_set_argv(profile):
+    """The writing config-set argv for one profile."""
+    return ("hermes", "--profile", profile, "config", "set", BACKEND_SETTING, BACKEND_NAME)
 
 HARNESS_NAME = "hermes"
 
@@ -701,6 +727,7 @@ class Installer:
 
     def __init__(
         self,
+        profile: str,
         framework_root: Optional[str] = None,
         hermes_root: Optional[str] = None,
         execute: bool = False,
@@ -710,6 +737,7 @@ class Installer:
         out: Optional[io.TextIOBase] = None,
         err: Optional[io.TextIOBase] = None,
     ) -> None:
+        self.profile = validate_profile(profile)
         self.framework_arg = framework_root
         self.hermes_arg = hermes_root
         self.execute = execute
@@ -769,6 +797,7 @@ class Installer:
                 else "dry run - nothing is written; run without --dry-run to apply"
             )
         )
+        self.say("profile:   %s" % self.profile)
         try:
             framework = self.step_framework()
             hermes = self.step_hermes()
@@ -1070,17 +1099,21 @@ class Installer:
 
     def step_config(self) -> None:
         self.header(5, "backend setting")
-        get_text = " ".join(CONFIG_GET_ARGV)
-        set_text = " ".join(CONFIG_SET_ARGV)
+        get_argv = config_get_argv(self.profile)
+        set_argv = config_set_argv(self.profile)
+        get_text = " ".join(get_argv)
+        set_text = " ".join(set_argv)
+        self.detail("profile: %s" % self.profile)
         self.detail("read: %s (read-only, so it runs in a dry run too)" % get_text)
-        result = self.actions.query(CONFIG_GET_ARGV)
+        result = self.actions.query(get_argv)
         current = _backend_value(result) if result is not None else ""
 
         if current == BACKEND_NAME:
             self.detail('no change: "%s" is already %r' % (BACKEND_SETTING, BACKEND_NAME))
-            self.outcomes["backend"] = "%s = %s (already set; no command run)" % (
+            self.outcomes["backend"] = "%s = %s (profile %s; already set; no command run)" % (
                 BACKEND_SETTING,
                 BACKEND_NAME,
+                self.profile,
             )
             return
         if current is None:
@@ -1090,19 +1123,20 @@ class Installer:
 
         if not self.actions.execute:
             self.detail("would run: %s" % set_text)
-            self.outcomes["backend"] = "%s = %s (would run `%s`)" % (
+            self.outcomes["backend"] = "%s = %s (profile %s; would run `%s`)" % (
                 BACKEND_SETTING,
                 BACKEND_NAME,
+                self.profile,
                 set_text,
             )
             return
 
-        set_result = self.actions.run(CONFIG_SET_ARGV)
+        set_result = self.actions.run(set_argv)
         if set_result is None:
             raise Refusal("the config command was not run in execute mode.")
         require_ok(set_result)
         self.detail("ran: %s" % set_text)
-        check = self.actions.query(CONFIG_GET_ARGV)
+        check = self.actions.query(get_argv)
         confirmed = _backend_value(check) if check is not None else ""
         if confirmed != BACKEND_NAME:
             raise Refusal(
@@ -1112,8 +1146,8 @@ class Installer:
             )
         self.detail("verified by a second read: %s = %s" % (BACKEND_SETTING, BACKEND_NAME))
         self.outcomes["backend"] = (
-            "%s = %s (verified by a second read; applies at the next session start)"
-            % (BACKEND_SETTING, BACKEND_NAME)
+            "%s = %s (profile %s; verified by a second read; applies at the next session start)"
+            % (BACKEND_SETTING, BACKEND_NAME, self.profile)
         )
 
     # -- f. harness declaration ----------------------------------------
@@ -1237,6 +1271,7 @@ class Installer:
         self.header(8, "verification")
         if not self.execute:
             self.detail("dry run: this is the state a real run would produce")
+        self.detail("profile: %s" % self.profile)
         for key in ("plugin", "backend", "harness", "channels"):
             label = (key + ":").ljust(10)
             self.say("     %s%s" % (label, self.outcomes.get(key, "(no change)")))
@@ -1318,22 +1353,31 @@ class FakeCli:
         self.calls.append(argv)
         if self.fail:
             return CommandResult(argv, 1, "", "%s (exit 1)\n" % self.detail)
-        if argv[:3] == ("hermes", "config", "get"):
+        # argv shape: hermes --profile NAME config get|set ...
+        if len(argv) >= 6 and argv[:2] == ("hermes", "--profile") and argv[3:5] == ("config", "get"):
             text = ("%s = %s\n" % (BACKEND_SETTING, self.backend)) if self.backend else "not set\n"
             return CommandResult(argv, 0, text, "")
-        if argv[:3] == ("hermes", "config", "set"):
+        if len(argv) >= 7 and argv[:2] == ("hermes", "--profile") and argv[3:5] == ("config", "set"):
             if not self.ignore_set:
-                self.backend = argv[4]
-            return CommandResult(argv, 0, "Set %s in the profile config.\n" % argv[3], "")
+                self.backend = argv[6]
+            return CommandResult(argv, 0, "Set %s in the profile config.\n" % argv[5], "")
         return CommandResult(argv, 0, "", "")
 
     @property
     def gets(self) -> list:
-        return [call for call in self.calls if call[:3] == ("hermes", "config", "get")]
+        return [
+            call
+            for call in self.calls
+            if len(call) >= 5 and call[:2] == ("hermes", "--profile") and call[3:5] == ("config", "get")
+        ]
 
     @property
     def sets(self) -> list:
-        return [call for call in self.calls if call[:3] == ("hermes", "config", "set")]
+        return [
+            call
+            for call in self.calls
+            if len(call) >= 5 and call[:2] == ("hermes", "--profile") and call[3:5] == ("config", "set")
+        ]
 
 
 def _fake_framework(
@@ -1373,9 +1417,13 @@ def _fake_hermes(root: Path, seamed: bool = True) -> Path:
     return root
 
 
+SELFTEST_PROFILE = "hermes-test"
+
+
 def _self_run(
     framework_root: Optional[Path],
     hermes_root: Optional[str] = None,
+    profile: str = SELFTEST_PROFILE,
     execute: bool = True,
     skip_channels: bool = False,
     force: bool = False,
@@ -1385,6 +1433,7 @@ def _self_run(
     out, err = io.StringIO(), io.StringIO()
     fake = cli if cli is not None else FakeCli()
     installer = Installer(
+        profile=profile,
         framework_root=str(framework_root) if framework_root else None,
         hermes_root=hermes_root,
         execute=execute,
@@ -1541,7 +1590,9 @@ def _self_test_body(checks: Checks) -> Checks:
     )
 
     scaffold = render_json(EMPTY_SCAFFOLD)
-    set_text = " ".join(CONFIG_SET_ARGV)
+    expected_get = config_get_argv(SELFTEST_PROFILE)
+    expected_set = config_set_argv(SELFTEST_PROFILE)
+    set_text = " ".join(expected_set)
 
     with tempfile.TemporaryDirectory(prefix="agentics-hermes-selftest-") as tmp:
         base = Path(tmp)
@@ -1557,13 +1608,29 @@ def _self_test_body(checks: Checks) -> Checks:
             "install on a seamed Hermes exited %d: %s" % (code, err.strip() or said.strip()[-400:]),
         )
         checks.that(
-            bool(cli.calls) and cli.calls[0] == CONFIG_GET_ARGV,
+            bool(cli.calls) and cli.calls[0] == expected_get,
             "the config step did not read the setting first: %r" % (cli.calls,),
         )
         checks.that(
-            cli.sets == [CONFIG_SET_ARGV],
+            bool(cli.calls)
+            and all(call[1:3] == ("--profile", SELFTEST_PROFILE) for call in cli.calls),
+            "not every hermes argv the fake saw carried ('--profile', %r): %r"
+            % (SELFTEST_PROFILE, cli.calls),
+        )
+        checks.that(
+            ("--profile", SELFTEST_PROFILE) in [call[1:3] for call in cli.gets]
+            and ("--profile", SELFTEST_PROFILE) in [call[1:3] for call in cli.sets],
+            "the fake argv does not carry ('--profile', %r) on both get and set: %r"
+            % (SELFTEST_PROFILE, cli.calls),
+        )
+        checks.that(
+            "profile:   %s" % SELFTEST_PROFILE in said,
+            "the run header does not echo the profile: %r" % said[:400],
+        )
+        checks.that(
+            cli.sets == [expected_set],
             "the set command was %r, expected exactly [%r] (`%s`)"
-            % (cli.sets, CONFIG_SET_ARGV, set_text),
+            % (cli.sets, expected_set, set_text),
         )
         resolved = Path(framework).resolve()
         canonical, rewrites = installed_form(payload, resolved)
@@ -1900,7 +1967,7 @@ def _self_test_body(checks: Checks) -> Checks:
         checks.that(_snapshot(framework_f, hermes_f) == before, "the dry run wrote to disk")
         checks.that(cli_f.sets == [], "the dry run ran `hermes config set`")
         checks.that(
-            cli_f.gets == [CONFIG_GET_ARGV],
+            cli_f.gets == [expected_get],
             "the dry run did not read the setting exactly once: %r" % (cli_f.calls,),
         )
         checks.that(
@@ -2295,11 +2362,11 @@ def _self_test_body(checks: Checks) -> Checks:
         code, said, err, cli_l = _self_run(framework_l, str(hermes_l), cli=cli_l)
         checks.that(code == 0, "an install over a different backend exited %d" % code)
         checks.that(
-            [call[:3] for call in cli_l.calls]
+            [call[:5] for call in cli_l.calls]
             == [
-                ("hermes", "config", "get"),
-                ("hermes", "config", "set"),
-                ("hermes", "config", "get"),
+                ("hermes", "--profile", SELFTEST_PROFILE, "config", "get"),
+                ("hermes", "--profile", SELFTEST_PROFILE, "config", "set"),
+                ("hermes", "--profile", SELFTEST_PROFILE, "config", "get"),
             ],
             "the config step was not get, set, read-back: %r" % (cli_l.calls,),
         )
@@ -2337,6 +2404,52 @@ def _self_test_body(checks: Checks) -> Checks:
         checks.that(
             "Traceback" not in err and "unexpected failure" not in err,
             "a failing command produced a traceback or an unexpected failure",
+        )
+
+        # 22b. The profile is required: no flag refuses with the exact line and
+        #      exit 2 before anything runs; empty/whitespace profiles refuse.
+        checks.begin("required profile")
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            no_flag_code = main([])
+        checks.that(no_flag_code == 2, "no --profile must exit 2, got %d" % no_flag_code)
+        checks.that(
+            err_buf.getvalue() == PROFILE_REQUIRED_LINE + "\n",
+            "the no-flag refusal is not exactly %r: %r"
+            % (PROFILE_REQUIRED_LINE, err_buf.getvalue()),
+        )
+        checks.that(
+            PROFILE_REQUIRED_LINE == "profile name required, if default say 'default'",
+            "the required-profile line changed: %r" % PROFILE_REQUIRED_LINE,
+        )
+        for bad in ("", " ", "bad name", "a\tb", " lead", "trail "):
+            bad_buf = io.StringIO()
+            with contextlib.redirect_stderr(bad_buf):
+                bad_code = main(["--profile", bad])
+            checks.that(
+                bad_code == 2,
+                "an invalid profile %r must exit 2, got %d" % (bad, bad_code),
+            )
+            checks.that(
+                bad_buf.getvalue().startswith("ERROR: ") and "--profile" in bad_buf.getvalue(),
+                "an invalid profile %r was not refused with a clear ERROR: %r"
+                % (bad, bad_buf.getvalue()),
+            )
+            checks.that(
+                _raises_refusal(lambda bad=bad: validate_profile(bad)) != "",
+                "validate_profile accepted %r" % bad,
+            )
+        checks.that(
+            validate_profile("default") == "default",
+            "'default' is not accepted as a legal profile name",
+        )
+        checks.that(
+            validate_profile(SELFTEST_PROFILE) == SELFTEST_PROFILE,
+            "the self-test profile was refused by validate_profile",
+        )
+        checks.that(
+            _raises_refusal(lambda: Installer(profile="bad name")) != "",
+            "Installer accepted a whitespace profile name",
         )
 
         # 23. The payload itself refuses a surviving placeholder.
@@ -2381,6 +2494,8 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Install the tiers delegation backend into Hermes, point Hermes' delegation at it,\n"
             "declare this harness, and seed the notification channel template.\n"
+            "--profile NAME is required: it selects which Hermes profile's config the switch\n"
+            "is written to (say 'default' for the default profile).\n"
             "Performs by default: every step prints the action it takes as it happens.\n"
             "--dry-run prints the plan and writes nothing.\n"
             "\n"
@@ -2396,8 +2511,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  4 plugin copy         install/plugins/delegation/tiers -> <hermes-root>/plugins/delegation/tiers,\n"
             "                        with its DEFAULT_TIERS_FILE line rewritten to this framework\n"
             "                        root's absolute user/tiers.json\n"
-            "  5 backend setting     `hermes config get delegation.backend`, then\n"
-            "                        `hermes config set delegation.backend tiers` only when it differs\n"
+            "  5 backend setting     `hermes --profile NAME config get delegation.backend`, then\n"
+            "                        `hermes --profile NAME config set delegation.backend tiers` only when it differs\n"
             "                        (the set is skipped under --dry-run), then a read-back\n"
             "  6 declaration         user/harness.json declares \"hermes\"\n"
             "  7 channels template   seeds signal (live) and ntfy (suspended) into the empty scaffold\n"
@@ -2408,6 +2523,7 @@ def build_parser() -> argparse.ArgumentParser:
             "is read first, so no `hermes config set` runs at all.\n"
             "\n"
             "flags:\n"
+            "  --profile NAME          REQUIRED Hermes profile to configure (say 'default' for the default profile)\n"
             "  --framework-root PATH   the agentics framework root (default: the folder above this script)\n"
             "  --hermes-root PATH      the Hermes install tree (default: followed from the `hermes` launcher)\n"
             "  --dry-run               print the plan only, write nothing\n"
@@ -2417,11 +2533,17 @@ def build_parser() -> argparse.ArgumentParser:
             "  --self-test             run the installer's own checks against fake roots\n"
             "\n"
             "examples:\n"
-            "  py -3 install/hermes.py                # perform the install\n"
-            "  py -3 install/hermes.py --dry-run      # plan only, nothing written\n"
-            "  py -3 install/hermes.py --hermes-root \"C:/path/to/hermes\"\n"
+            "  py -3 install/hermes.py --profile NAME                 # perform the install\n"
+            "  py -3 install/hermes.py --profile NAME --dry-run     # plan only, nothing written\n"
+            "  py -3 install/hermes.py --profile default\n"
+            "  py -3 install/hermes.py --profile NAME --hermes-root \"C:/path/to/hermes\"\n"
             "  py -3 install/hermes.py --self-test\n"
         ),
+    )
+    parser.add_argument(
+        "--profile",
+        metavar="NAME",
+        help="REQUIRED: the Hermes profile to configure ('default' for the default profile)",
     )
     parser.add_argument(
         "--framework-root",
@@ -2460,10 +2582,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.self_test:
-        if args.framework_root or args.hermes_root or args.dry_run or args.skip_channels or args.force:
+        if (
+            args.profile is not None
+            or args.framework_root
+            or args.hermes_root
+            or args.dry_run
+            or args.skip_channels
+            or args.force
+        ):
             parser.error("--self-test runs against its own fake roots; it takes no install flags")
         return self_test()
+    if args.profile is None:
+        print(PROFILE_REQUIRED_LINE, file=sys.stderr)
+        return 2
+    try:
+        validate_profile(args.profile)
+    except Refusal as exc:
+        print("ERROR: " + str(exc), file=sys.stderr)
+        return 2
     installer = Installer(
+        profile=args.profile,
         framework_root=args.framework_root,
         hermes_root=args.hermes_root,
         execute=not args.dry_run,
