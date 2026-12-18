@@ -22,7 +22,7 @@ Role instruction behaviour files are NOT to be modified, and neither is the engi
 | re-deriving every flag from `task.md` evidence (dry-run unless `--apply`) | `derive_status.py TASK [--apply]` |
 | reading the gate board and the exact next command (read-only) | `gates.py TASK` |
 | staging exactly the reviewed tree plus the task-folder files | `stage_task.py TASK [--execute]` |
-| moving hour-old session notes into `archive/sessions/` | `stale_notes.py [--execute]` |
+| moving hour-old session notes into `archive/sessions/` (automatic on Orchestrator-role `update_status.py`/`update_task.py` calls; `stale_notes.py [--execute]` for manual runs) | `stale_notes.py [--execute]` |
 | relaying a missed clarify once, a sign-off report, or a voluntary ping through the live channel(s) | `notify.py TASK MESSAGE --kind clarify\|report\|ping [--all] [--dry-run]` |
 | changing a channel's live/suspended state (Director only) | `set_channel.py NAME live\|suspended --role director` |
 | moving a finished task into `archive/tasks/` | `archive_task.py TASK --role director` |
@@ -43,9 +43,9 @@ The header is evidence, not assertion: `derive_status.py` re-derives every flag 
 
 ## Project
 
-`{project}` is the directory holding `eliots-agentics/`.
-Never read, write, list, or stage `{project}/eliots-agentics/.humans-only/`.
-Historical tasks and session notes (for research) available at `{project}/eliots-agentics/archive/tasks/` and `{project}/eliots-agentics/archive/sessions/`.
+`{project}` is the directory holding `cseliots-agentics/`.
+Never read, write, list, or stage `{project}/cseliots-agentics/.humans-only/`.
+Historical tasks and session notes (for research) available at `{project}/cseliots-agentics/archive/tasks/` and `{project}/cseliots-agentics/archive/sessions/`.
 
 Every note in `session-latest.md` is an H2 heading with a local timestamp, and its body spans to the next `## ` H2 of any kind. A dated heading has the exact shape `## YYYY-MM-DD HH:MM - <title>` — local date, one space, local time, the literal ` - `, then the title, so date and title are value-separated for any archiver — and is stale when older than one hour, archiving as `<stamp>-<slug>.md`. A malformed heading (a parseable date and time in a wrong shape, or an invalid calendar date) is always stale, is tagged malformed, and archives as `<stamp>-<slug>.md` when the stamp is a valid date, else `untimestamped-<slug>.md`. An untimestamped heading (no parseable stamp) is always stale and archives as `untimestamped-<slug>.md`. Any `## Notes FROM ...` heading (any capitalization) and `## Session` are structural section headings, never archived and ending the note before them; notes under `## Notes FROM Director` are never archived, while notes under any other Notes section are ordinary notes.
 

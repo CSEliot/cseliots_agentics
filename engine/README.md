@@ -217,7 +217,10 @@ never treated as notes and ending the note before them; notes under
 `## Notes FROM Director` are never archived, while the notes beneath
 other Notes sections are ordinary notes. A missing
 `session-latest.md` is no notes: the sweep reports `session notes: none` and
-exits 0, moving nothing.
+exits 0, moving nothing. The sweep also runs automatically on every
+Orchestrator-role `update_status.py` and `update_task.py` call: when stale notes
+move, the command prints `session-latest.md updated: archived N stale note(s): <names>`
+and reports nothing when none move.
 
 ```
 python engine/stale_notes.py [--execute]
@@ -225,9 +228,9 @@ python engine/stale_notes.py [--execute]
 
 #### Optional: scheduled sweeping
 
-Manual invocation is the default mode: the Orchestrator's step-7 sweep runs
-`stale_notes.py --execute` during a session, and an operator may run it by hand at
-any time. Automatic session-scoped sweeping — firing only while a session of this
+Manual invocation is always available: the engine sweeps automatically on
+Orchestrator-role `update_status.py`/`update_task.py` calls, and an operator may run
+`stale_notes.py --execute` by hand at any time. Automatic session-scoped sweeping — firing only while a session of this
 project is running, in any harness — is a planned future capability, not
 prescribed here.
 

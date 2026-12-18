@@ -33,6 +33,8 @@ OWNED_SCRIPTS = (
     "gates.py",
     "stage_task.py",
     "stale_notes.py",
+    "update_status.py",
+    "update_task.py",
 )
 
 OLD_SHAPE_TASK = """## Task
@@ -1381,6 +1383,158 @@ class StaleNoteStructuralHeadingTests(FlowCase):
         self.assertIn("nothing to archive", result.stdout)
         self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
         self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+
+# ---------------------------------------------------------------------------
+# automatic stale-note sweep on Orchestrator-role writes
+# ---------------------------------------------------------------------------
+
+
+class AutoSweepTests(FlowCase):
+    def notes_text(self, now):
+        old = (now - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+        fresh = (now - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
+        text = "\n".join(
+            [
+                "# Session",
+                "",
+                "## %s - old note one" % old,
+                "old body",
+                "",
+                "## Loose observation",
+                "loose body",
+                "",
+                "## %s - fresh note" % fresh,
+                "fresh body",
+                "",
+            ]
+        )
+        return text, old, fresh
+
+    def test_orchestrator_journal_call_sweeps_and_reports(self):
+        self.make_task()
+        text, old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "orchestrator",
+            "--journal",
+            "dispatch",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        stem = datetime.strptime(old, "%Y-%m-%d %H:%M").strftime("%Y%m%d-%H%M")
+        names = ["%s-old-note-one.md" % stem, "untimestamped-loose-observation.md"]
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(sorted(names), sorted(path.name for path in archived))
+        report = "session-latest.md updated: archived 2 stale note(s): %s" % ", ".join(names)
+        self.assertIn(report, result.stdout.splitlines())
+
+    def test_orchestrator_journal_call_leaves_fresh_note_byte_exact(self):
+        self.make_task()
+        text, _old, fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "orchestrator",
+            "--journal",
+            "dispatch",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        expected = "\n".join(["# Session", "", "## %s - fresh note" % fresh, "fresh body", ""])
+        self.assertEqual(expected, (self.fw / "session-latest.md").read_text(encoding="utf-8"))
+
+    def test_worker_update_status_leaves_notes_untouched(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_status.py", "demo task", "CLARIFIED?", "YES!", "--role", "worker"
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_closer_update_status_leaves_notes_untouched(self):
+        self.make_task(status_md=header_text(reviewed="YES!") + "\n")
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_status.py", "demo task", "REVIEWED?", "NO!", "--role", "closer"
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_orchestrator_update_status_with_nothing_stale_prints_no_report(self):
+        self.make_task()
+        fresh = (datetime.now() - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
+        text = "\n".join(["# Session", "", "## %s - fresh note" % fresh, "fresh body", ""])
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_status.py", "demo task", "WORKER:", "sa-2", "--role", "orchestrator"
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual(1, len(result.stdout.splitlines()))
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_director_block_is_never_archived_even_when_stale(self):
+        self.make_task()
+        text = "\n".join(
+            [
+                "# Session",
+                "",
+                "## Notes FROM Director",
+                "## 2020-01-01 09:00 - standing order",
+                "keep me",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "orchestrator",
+            "--journal",
+            "dispatch",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_missing_session_file_is_silent(self):
+        self.make_task()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "description",
+            "words",
+            "--role",
+            "orchestrator",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(1, len(result.stdout.splitlines()))
+        self.assertFalse((self.fw / "session-latest.md").exists())
 
 
 # ---------------------------------------------------------------------------

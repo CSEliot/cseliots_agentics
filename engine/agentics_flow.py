@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -49,6 +50,9 @@ DIRECTOR_HEADING_RE = re.compile(r"^notes from (the )?director\b")
 H2_RE = re.compile(r"^##(?!#)\s*(.*)$")
 
 NOTE_KINDS = ("dated", "malformed", "untimestamped")
+
+NOTES_FILE = "session-latest.md"
+ARCHIVE_DIR = ("archive", "sessions")
 
 STALE_AFTER = timedelta(hours=1)
 
@@ -897,3 +901,66 @@ def remove_notes(text, notes):
         index = max(index, end)
     out.extend(lines[index:])
     return "".join(out)
+
+
+def archive_target(framework, note):
+    """Collision-counted archive path for one stale note under archive/sessions/."""
+    directory = Path(framework)
+    for part in ARCHIVE_DIR:
+        directory = directory / part
+    directory.mkdir(parents=True, exist_ok=True)
+    name = archive_name(note)
+    candidate = directory / name
+    counter = 2
+    while candidate.exists():
+        candidate = directory / ("%s-%d.md" % (name[:-3], counter))
+        counter += 1
+    return candidate
+
+
+def sweep_stale_notes(framework, now=None):
+    """Move every stale note out of session-latest.md into archive/sessions/.
+
+    Returns the archived file names in file order. A missing session-latest.md
+    archives nothing. The remaining file content stays byte-exact.
+    """
+    notes_path = Path(framework) / NOTES_FILE
+    if not notes_path.is_file():
+        return []
+    text, had_bom, newline = agentics.read_preserved(notes_path)
+    notes = parse_notes(text)
+    stale = stale_notes(notes, now=now)
+    if not stale:
+        return []
+    archived = []
+    for note in stale:
+        target = archive_target(framework, note)
+        content = note.render()
+        if not content.endswith("\n"):
+            content += newline
+        target.write_text(content, encoding="utf-8", newline="")
+        archived.append(target.name)
+    agentics.write_preserved(notes_path, remove_notes(text, stale), had_bom, newline)
+    return archived
+
+
+def auto_sweep_session_notes(framework, role):
+    """Sweep session-latest.md for an Orchestrator-role call and report it.
+
+    Never sweeps for any other role. Silent when nothing was moved or when
+    session-latest.md is absent. A sweep failure prints a warning to stderr and
+    never fails the primary command whose write already succeeded.
+    """
+    if (role or "").strip().lower() != "orchestrator":
+        return []
+    try:
+        archived = sweep_stale_notes(framework)
+    except Exception as exc:
+        print("%s sweep failed: %s" % (NOTES_FILE, exc), file=sys.stderr)
+        return []
+    if archived:
+        print(
+            "%s updated: archived %d stale note(s): %s"
+            % (NOTES_FILE, len(archived), ", ".join(archived))
+        )
+    return archived

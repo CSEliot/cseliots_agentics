@@ -10,6 +10,7 @@ import re
 import sys
 
 import agentics
+import agentics_flow
 
 PERMISSIONS = {
     "description": ("orchestrator",),
@@ -75,6 +76,7 @@ def run(argv=None) -> int:
         name = _journal_name(args.journal)
         path = _write_journal(task, name, args.text)
         print(f"appended {path}")
+        agentics_flow.auto_sweep_session_notes(fw, role)
         return 0
 
     if not role:
@@ -100,6 +102,7 @@ def run(argv=None) -> int:
     else:
         heading = agentics.SECTION_HEADINGS[key][0]
     print(f"appended to {heading} in {task / 'task.md'}")
+    agentics_flow.auto_sweep_session_notes(fw, role)
     return 0
 
 

@@ -10,6 +10,7 @@ import re
 import sys
 
 import agentics
+import agentics_flow
 
 PLACEHOLDER_RE = re.compile(r"\{[^{}]*\}")
 
@@ -52,6 +53,7 @@ def run(argv=None) -> int:
 
     agentics.write_header(task, new_fields)
     print(agentics.format_header(new_fields))
+    agentics_flow.auto_sweep_session_notes(fw, args.role)
     return 0
 
 

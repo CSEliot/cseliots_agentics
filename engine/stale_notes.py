@@ -18,8 +18,8 @@ from pathlib import Path
 import agentics
 import agentics_flow
 
-NOTES_FILE = "session-latest.md"
-ARCHIVE_DIR = ("archive", "sessions")
+NOTES_FILE = agentics_flow.NOTES_FILE
+ARCHIVE_DIR = agentics_flow.ARCHIVE_DIR
 
 
 def tag_counts(notes):
@@ -39,17 +39,7 @@ def build_parser():
 
 
 def archive_target(framework, note):
-    directory = framework
-    for part in ARCHIVE_DIR:
-        directory = directory / part
-    directory.mkdir(parents=True, exist_ok=True)
-    name = agentics_flow.archive_name(note)
-    candidate = directory / name
-    counter = 2
-    while candidate.exists():
-        candidate = directory / ("%s-%d.md" % (name[:-3], counter))
-        counter += 1
-    return candidate
+    return agentics_flow.archive_target(framework, note)
 
 
 def main(argv=None):
@@ -99,17 +89,12 @@ def main(argv=None):
             print("dry-run: nothing moved (use --execute)")
             return 0
 
-        for note in stale:
-            target = archive_target(framework, note)
-            content = note.render()
-            if not content.endswith("\n"):
-                content += newline
-            target.write_text(content, encoding="utf-8", newline="")
-            relative = target.relative_to(framework).as_posix()
+        archived = agentics_flow.sweep_stale_notes(framework)
+        for name in archived:
+            relative = "/".join((*ARCHIVE_DIR, name))
             print("moved -> %s" % relative)
 
-        agentics.write_preserved(notes_path, agentics_flow.remove_notes(text, stale), had_bom, newline)
-        print("updated: %s (%d notes archived)" % (notes_path, len(stale)))
+        print("updated: %s (%d notes archived)" % (notes_path, len(archived)))
         return 0
     except agentics.TaskError as exc:
         print("ERROR: %s" % exc, file=sys.stderr)

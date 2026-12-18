@@ -142,6 +142,7 @@ class FixtureCase(unittest.TestCase):
         (self.fw / "engine").mkdir(parents=True)
         for name in ENGINE_FILES:
             shutil.copy2(HERE / name, self.fw / "engine" / name)
+        shutil.copy2(HERE / "agentics_flow.py", self.fw / "engine" / "agentics_flow.py")
         (self.fw / "tasks").mkdir()
         (self.fw / "archive" / "tasks").mkdir(parents=True)
         self._build_harness()
