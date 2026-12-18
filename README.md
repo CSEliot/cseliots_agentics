@@ -38,41 +38,68 @@ roles relay to you, and sign off on closures.
 
 ## Getting started
 
-1. Copy the distribution into `<your-project>/cseliots_agentics/`.
-   Live state (`tasks/`, `archive/`, `run/`, `session-latest.md`) is
-   created on first use and never ships.
-2. Run `py -3 install/setup.py`. The wizard asks which harness you
-   run, which model runs your orchestrator session, and which models
-   run your large and small tasks. It writes `user/harness.json` and
-   `user/tiers.json` with your answers. On Hermes it also runs
-   `hermes config set delegation.model <your answer>` for the
-   orchestrator model, after showing you the command.
-3. If `engine/harness/<your-harness>.md` does not exist, the engine
-   refuses every command until it does. That file tells an AI session
-   how your harness spawns, resumes, and replaces subagents. The
-   make-harness guide walks an AI through writing one.
+Copy the distribution into `<your-project>/cseliots_agentics/`. Live
+state (`tasks/`, `archive/`, `run/`, `session-latest.md`) is created on
+first use and never ships.
 
-On Hermes, step 3 is already done: the distribution ships a Hermes
-declaration and `hermes.md`, so the framework works right after the
-copy.
+Every step below says its scope:
 
-## Installing on Hermes
+- **Project-scoped** writes stay inside `<your-project>/cseliots_agentics/`.
+- **Profile-scoped** writes go to one Hermes profile's `config.yaml`
+  and affect only sessions started in that profile.
+- **Machine-wide** writes go into the shared Hermes checkout and are
+  seen by every profile on this Hermes install.
 
-`py -3 install/hermes.py --profile NAME` installs two things into your Hermes and
-prints every action before doing it. The profile selects which Hermes profile's
-config the switch is written to (say `default` for the default profile):
+## Pre-built harnesses
 
-1. The tier-routing plugin (`plugins/delegation/tiers/`), wired to this
-   framework's `user/tiers.json`. This is what makes per-task model
+Only one harness ships pre-built: Hermes. Its declaration
+(`user/harness.json`) and mechanics file (`engine/harness/hermes.md`)
+are in the distribution, so the framework works on Hermes right after
+the copy.
+
+Every other harness needs its own `engine/harness/<your-harness>.md`
+first. The engine refuses every command until that file exists. It
+tells an AI session how your harness spawns, resumes, and replaces
+subagents; the make-harness guide walks an AI through writing one.
+
+## Into your harness
+
+Project-scoped: `py -3 install/setup.py`. The wizard asks which
+harness you run, which model runs your orchestrator session, and
+which models run your large and small tasks. It writes
+`user/harness.json` and `user/tiers.json` inside the project with
+your answers. If the declared harness has no mechanics file, the
+wizard warns; the engine refuses until you add one (see Pre-built
+harnesses). On Hermes the wizard also sets one profile setting; that
+is described in Hermes below.
+
+## Hermes
+
+Profile-scoped: the wizard's orchestrator answer becomes
+`delegation.model` in the Hermes profile the wizard runs in (it runs
+`hermes config set delegation.model <your answer>` after showing you
+the command; the wizard takes no profile option). That setting
+applies to sessions started in that profile.
+
+`py -3 install/hermes.py --profile NAME` installs two things and
+prints every action before doing it. The profile selects which Hermes
+profile's config the switch is written to (say `default` for the
+default profile):
+
+1. Machine-wide: the tier-routing plugin
+   (`plugins/delegation/tiers/` in the shared Hermes checkout),
+   wired to this framework's `user/tiers.json`. Every profile on
+   this Hermes install sees it. This is what makes per-task model
    routing work.
-2. The config line `delegation.backend = tiers` that activates the
-   plugin. The installer reads the value back after writing it.
+2. Profile-scoped: the config line `delegation.backend = tiers`
+   that activates the plugin, written to the named profile's config.
+   The installer reads the value back after writing it.
 
-It also seeds a channels template if `user/channels.json` is still
-empty: a live Signal row and a suspended ntfy row whose topic path is a
-placeholder you point at your own ntfy conf. It never touches a
-channels.json that already has rows, and `--skip-channels` omits the
-step.
+Project-scoped: it also seeds a channels template if
+`user/channels.json` is still empty: a live Signal row and a
+suspended ntfy row whose topic path is a placeholder you point at
+your own ntfy conf. It never touches a channels.json that already has
+rows, and `--skip-channels` omits the step.
 
 ```
 py -3 install/hermes.py --profile NAME             # runs the install
