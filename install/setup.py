@@ -13,7 +13,7 @@ every write with its exact content, and touches nothing before the final yes.
 host (the framework's engine commands are spelled `python engine/...`).
 
 The prompts, in order: the harness name (default: the existing declaration, else
-"hermes"), the orchestrator model for the Master session (default: the current
+"hermes"), the orchestrator model for the Orchestrator session (default: the current
 `hermes config get delegation.model` answer when reachable), the large tier's
 model, provider, reasoning and use_when, the small tier's four, then the final
 yes. A harness file that does not exist under `engine/harness/` is a warning, not
@@ -62,7 +62,7 @@ HARNESS_REL = Path("user") / "harness.json"
 TIERS_REL = Path("user") / "tiers.json"
 HARNESS_DIR_REL = Path("engine") / "harness"
 
-#: The Hermes setting the Master session's model lives in.
+#: The Hermes setting the Orchestrator session's model lives in.
 MODEL_SETTING = "delegation.model"
 MODEL_GET_ARGV = ("hermes", "config", "get", MODEL_SETTING)
 
@@ -609,7 +609,7 @@ class Wizard:
 
     def step_orchestrator(self, root: Path, name: str) -> str:
         self.say("")
-        self.say("2/3  orchestrator model (the Master session)")
+        self.say("2/3  orchestrator model (the Orchestrator session)")
         default = None
         if name == DEFAULT_HARNESS:
             try:
@@ -710,7 +710,7 @@ class Wizard:
             if sentence_count(use_when) > 1:
                 self.warn(
                     "%s tier use_when reads as %d sentences; one short sentence is the "
-                    "classification contract the Master reads." % (name, sentence_count(use_when))
+                    "classification contract the Orchestrator reads." % (name, sentence_count(use_when))
                 )
             collected.append(tier_row(name, use_when, model, provider, reasoning))
         return collected
@@ -767,7 +767,7 @@ class Wizard:
                 "%s The two files were written, so only the orchestrator setting is "
                 "outstanding." % exc
             )
-        self.detail("done: restart the session so the Master picks the setting up")
+        self.detail("done: restart the session so the Orchestrator picks the setting up")
 
     def set_model(self, model: str) -> None:
         """Get-then-set with a read-back, through the injected runner."""

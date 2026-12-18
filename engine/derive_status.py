@@ -71,7 +71,7 @@ def main(argv=None):
 
         if derivation.defect:
             print("SEMANTIC DEFECT: %s" % derivation.defect, file=sys.stderr)
-            print("stop and alert the Task Master", file=sys.stderr)
+            print("stop and alert the Orchestrator", file=sys.stderr)
             print("refused: header not written")
             return 3
 

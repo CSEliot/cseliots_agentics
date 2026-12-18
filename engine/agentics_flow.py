@@ -651,7 +651,7 @@ def gate_report(task_dir, task_name, project_root):
                 "is re-reviewed with a fresh critic; on the worker's finish "
                 "report claim the review with %s"
                 % _command(
-                    "update_status.py", task_name, "REVIEWED", "IN-PROCESS!", "--role", "master"
+                    "update_status.py", task_name, "REVIEWED", "IN-PROCESS!", "--role", "orchestrator"
                 )
             )
             return lines, next_field, False
@@ -761,7 +761,7 @@ def structural_heading_role(title):
     """'director', 'end', or None for a level-2 heading of the notes file.
 
     Recognition is case-insensitive and whitespace-collapsed. `Notes FROM
-    Director` opens the exempt block; `Session`, `Notes FROM Task Master`, and
+    Director` opens the exempt block; `Session`, `Notes FROM Orchestrator`, and
     any other `Notes FROM ...` heading end it. Every other heading is an
     ordinary note.
     """

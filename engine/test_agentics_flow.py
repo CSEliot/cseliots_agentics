@@ -1304,7 +1304,7 @@ class StaleNoteStructuralHeadingTests(FlowCase):
     def test_director_section_first_does_not_exempt_later_notes(self):
         self.write(
             self.fw / "session-latest.md",
-            self.director_first_text("## Notes FROM Director", "## Notes FROM Task Master"),
+            self.director_first_text("## Notes FROM Director", "## Notes FROM Orchestrator"),
         )
         dry = self.run_cli("stale_notes.py")
         self.assertEqual(0, dry.returncode, dry.stderr)
@@ -1325,14 +1325,14 @@ class StaleNoteStructuralHeadingTests(FlowCase):
             "## 2020-01-01 09:00 - standing order\n"
             "hold the line\n"
             "\n"
-            "## Notes FROM Task Master\n",
+            "## Notes FROM Orchestrator\n",
             (self.fw / "session-latest.md").read_text(encoding="utf-8"),
         )
 
     def test_mixed_case_structural_headings_end_the_exemption(self):
         self.write(
             self.fw / "session-latest.md",
-            self.director_first_text("## NOTES FROM DIRECTOR", "## NOTES FROM TASK MASTER"),
+            self.director_first_text("## NOTES FROM DIRECTOR", "## NOTES FROM ORCHESTRATOR"),
         )
         dry = self.run_cli("stale_notes.py")
         self.assertEqual(0, dry.returncode, dry.stderr)

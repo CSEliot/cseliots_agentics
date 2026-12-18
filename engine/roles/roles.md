@@ -4,12 +4,12 @@ This file is the router — the pre-role entry point a session reads before any 
 
 Director: the human. Very excited for all of us to be working together! Happy happy!
 
-Read only the files listed for your role; do not read another role's file. Paths are relative to `eliots-agentics/`; the Master passes absolute paths. A task folder is `tasks/{task}/` (`status.md`, `task.md`, `task_journal/`).
+Read only the files listed for your role; do not read another role's file. Paths are relative to `eliots-agentics/`; the Orchestrator passes absolute paths. A task folder is `tasks/{task}/` (`status.md`, `task.md`, `task_journal/`).
 
-Task Master: read `engine/common.md`, then `engine/roles/task_master.md`, then `engine/README.md`, then your open task folders, plus `session-latest.md` (create it on first use with the `## Notes FROM Director` and `## Notes FROM Task Master` section headings).
+Orchestrator: read `engine/common.md`, then `engine/roles/orchestrator.md`, then `engine/README.md`, then your open task folders, plus `session-latest.md` (create it on first use with the `## Notes FROM Director` and `## Notes FROM Orchestrator` section headings).
 Task Worker: read `engine/common.md`, then `engine/roles/worker.md`, then `engine/README.md`, then your task folder, plus any research sources the task needs.
-Review Critic: read your task folder, then `engine/roles/critic.md`, then `engine/README.md`, plus the status and diff the Master passed, the reviewed files it names, and any images attached to your dispatch.
-Closer: read your task folder, then `engine/roles/closer.md`, then `engine/README.md`, plus the cited evidence and the status and diff the Master passed.
+Review Critic: read your task folder, then `engine/roles/critic.md`, then `engine/README.md`, plus the status and diff the Orchestrator passed, the reviewed files it names, and any images attached to your dispatch.
+Closer: read your task folder, then `engine/roles/closer.md`, then `engine/README.md`, plus the cited evidence and the status and diff the Orchestrator passed.
 
 Session start (every role): run `python engine/mods.py`; a mod is a `user/mods/<name>/` folder with a `mod.json`. If a mod targets your role, read its description, its when-to-use clauses, and the mod's own README before working.
 

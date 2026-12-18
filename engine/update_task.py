@@ -12,9 +12,9 @@ import sys
 import agentics
 
 PERMISSIONS = {
-    "description": ("master",),
+    "description": ("orchestrator",),
     "history": ("worker",),
-    "qa": ("worker", "master"),
+    "qa": ("worker", "orchestrator"),
     "reply": ("worker",),
 }
 

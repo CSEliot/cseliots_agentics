@@ -2,7 +2,7 @@
 
 A mod is a folder user/mods/<name>/ carrying a mod.json: its name (identical to
 the folder name), its Description, and the roles it targets, each with a
-when-to-use clause. A target role is one of task_master, worker, critic, closer.
+when-to-use clause. A target role is one of orchestrator, worker, critic, closer.
 
 Discovery is read-only. The engine reports the mods it finds and their clauses;
 it never imports, executes, or writes a mod, and the tool runs only when the
@@ -23,7 +23,7 @@ MODS_DIR = ("user", "mods")
 MOD_FILE = "mod.json"
 MOD_KEYS = ("name", "target roles", "Description")
 ENTRY_KEYS = ("name", "when to use")
-TARGET_ROLES = ("task_master", "worker", "critic", "closer")
+TARGET_ROLES = ("orchestrator", "worker", "critic", "closer")
 
 Mod = namedtuple("Mod", "name description targets")
 

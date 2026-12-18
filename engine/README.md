@@ -89,11 +89,11 @@ Ownership (enforced by `update_status.py`):
 | `CLARIFIED?` | worker | `YES!` from `NO!` |
 | `HISTORY?` | worker | `YES!` from `NO!` |
 | `REVIEWED?` | worker, closer | `NO!` from `YES!` or `IN-PROCESS!` |
-| `REVIEWED?` | master | `IN-PROCESS!` from `NO!` |
+| `REVIEWED?` | orchestrator | `IN-PROCESS!` from `NO!` |
 | `REVIEWED?` | critic | never here; `record_review.py` |
 | `DONE?` | nobody here | `record_review.py` / `record_closure.py` only |
-| `WORKER:` | master | free text, no ` OTHER:` substring |
-| `OTHER:` | master | free text |
+| `WORKER:` | orchestrator | free text, no ` OTHER:` substring |
+| `OTHER:` | orchestrator | free text |
 
 `DONE? FAILED!` is terminal: no command changes it again.
 
@@ -116,13 +116,13 @@ template files are missing (they are named in the error).
 
 A header writer outside the review and closure commands; `derive_status.py --apply` rewrites the header too. `FIELD` accepts
 both `REVIEWED?` and bare `REVIEWED` forms; `--role` is required
-(`worker`, `critic`, `closer`, `master`).
+(`worker`, `critic`, `closer`, `orchestrator`).
 
 ```
 python engine/update_status.py TASK_NAME FIELD VALUE --role ROLE
 ```
 
-`--prev OLD` (master, `WORKER:`) records the replaced worker label in `OTHER:`
+`--prev OLD` (orchestrator, `WORKER:`) records the replaced worker label in `OTHER:`
 as `replaced worker: OLD`, separated from existing `OTHER:` text by `; `.
 Same-value writes are refused as no-ops.
 
@@ -136,9 +136,9 @@ python engine/update_task.py TASK_NAME SECTION TEXT [--role ROLE] [--journal NAM
 
 | `SECTION` | Heading | Allowed roles |
 | --- | --- | --- |
-| `description` | `### Description` | master |
+| `description` | `### Description` | orchestrator |
 | `history` | `## Relevant History` | worker |
-| `qa` | `## Clarification Q&A` | worker, master |
+| `qa` | `## Clarification Q&A` | worker, orchestrator |
 | `reply` | latest `Verdict:` entry in `### Work Review` | worker |
 | `work-review` | refused: use `record_review.py` | none |
 | `closure-review` | refused: use `record_closure.py` | none |
@@ -225,7 +225,7 @@ python engine/stale_notes.py [--execute]
 
 #### Optional: scheduled sweeping
 
-Manual invocation is the default mode: the Master's step-7 sweep runs
+Manual invocation is the default mode: the Orchestrator's step-7 sweep runs
 `stale_notes.py --execute` during a session, and an operator may run it by hand at
 any time. Automatic session-scoped sweeping — firing only while a session of this
 project is running, in any harness — is a planned future capability, not
@@ -318,14 +318,14 @@ The manifest's keys are exactly these, casing included:
   "name": "<the mod folder's name>",
   "target roles": [
     {"name": "critic", "when to use": "<short clause>"},
-    {"name": "task_master", "when to use": "<short clause>"}
+    {"name": "orchestrator", "when to use": "<short clause>"}
   ],
   "Description": "<one line: what the mod does and where its README is>"
 }
 ```
 
 `name` must equal the folder name; `target roles` is a non-empty list whose
-entries each carry a `name` from `task_master`, `worker`, `critic`, `closer`
+entries each carry a `name` from `orchestrator`, `worker`, `critic`, `closer`
 and a non-empty `when to use` clause; `Description` is a non-empty string. Any
 other key, a missing key, an empty value, an unknown role name, a wrong type,
 or a `name` that differs from the folder is a data error: every violation is

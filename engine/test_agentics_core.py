@@ -465,11 +465,11 @@ class MatrixTests(unittest.TestCase):
             ("worker", "STARTED?", "YES!", {}),
             ("worker", "CLARIFIED?", "YES!", {}),
             ("worker", "HISTORY?", "YES!", {}),
-            ("master", "REVIEWED?", "IN-PROCESS!", {}),
+            ("orchestrator", "REVIEWED?", "IN-PROCESS!", {}),
             ("worker", "REVIEWED?", "NO!", {"REVIEWED?": "YES!"}),
             ("closer", "REVIEWED?", "NO!", {"REVIEWED?": "IN-PROCESS!"}),
-            ("master", "WORKER:", "sa-1", {}),
-            ("master", "OTHER:", "waiting on review", {}),
+            ("orchestrator", "WORKER:", "sa-1", {}),
+            ("orchestrator", "OTHER:", "waiting on review", {}),
         )
         for role, field, value, overrides in cases:
             with self.subTest(role=role, field=field, value=value):
@@ -477,22 +477,22 @@ class MatrixTests(unittest.TestCase):
 
     def test_refused_transitions(self):
         cases = (
-            ("master", "STARTED?", "YES!", {}),
+            ("orchestrator", "STARTED?", "YES!", {}),
             ("worker", "STARTED?", "NO!", {}),
             ("worker", "REVIEWED?", "IN-PROCESS!", {}),
-            ("master", "REVIEWED?", "NO!", {"REVIEWED?": "YES!"}),
+            ("orchestrator", "REVIEWED?", "NO!", {"REVIEWED?": "YES!"}),
             ("critic", "REVIEWED?", "NO!", {"REVIEWED?": "YES!"}),
             ("worker", "REVIEWED?", "YES!", {}),
             ("closer", "REVIEWED?", "IN-PROCESS!", {}),
-            ("master", "DONE?", "YES!", {}),
+            ("orchestrator", "DONE?", "YES!", {}),
             ("closer", "DONE?", "FAILED!", {}),
             ("worker", "WORKER:", "sa-1", {}),
-            ("master", "WORKER:", "x OTHER: y", {}),
+            ("orchestrator", "WORKER:", "x OTHER: y", {}),
             ("worker", "STARTED?", "MAYBE!", {}),
             ("worker", "STARTED?", "YES!", {"STARTED?": "YES!"}),
             ("closer", "STARTED?", "YES!", {}),
             ("nobody", "STARTED?", "YES!", {}),
-            ("master", "OTHER:", "{state_here}", {}),
+            ("orchestrator", "OTHER:", "{state_here}", {}),
         )
         for role, field, value, overrides in cases:
             with self.subTest(role=role, field=field, value=value):
@@ -501,7 +501,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_refusal_messages_name_the_alternative(self):
         with self.assertRaises(agentics.TaskError) as caught:
-            agentics.validate_update("master", "DONE?", _fields(), "YES!")
+            agentics.validate_update("orchestrator", "DONE?", _fields(), "YES!")
         self.assertIn("record_review.py", str(caught.exception))
         with self.assertRaises(agentics.TaskError) as caught:
             agentics.validate_update("worker", "REVIEWED?", _fields(), "YES!")
@@ -646,7 +646,7 @@ class UpdateStatusTests(FixtureCase):
     def test_bare_field_name_accepted(self):
         task = self.make_task()
         proc = self.run_cli(
-            "update_status.py", "Test Task", "REVIEWED", "IN-PROCESS!", "--role", "master"
+            "update_status.py", "Test Task", "REVIEWED", "IN-PROCESS!", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(agentics.read_header(task)["REVIEWED?"], "IN-PROCESS!")
@@ -660,7 +660,7 @@ class UpdateStatusTests(FixtureCase):
     def test_done_refused(self):
         self.make_task()
         proc = self.run_cli(
-            "update_status.py", "Test Task", "DONE?", "YES!", "--role", "master"
+            "update_status.py", "Test Task", "DONE?", "YES!", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("record_review.py", proc.stderr)
@@ -668,7 +668,7 @@ class UpdateStatusTests(FixtureCase):
     def test_reviewed_yes_refused(self):
         self.make_task()
         proc = self.run_cli(
-            "update_status.py", "Test Task", "REVIEWED?", "YES!", "--role", "master"
+            "update_status.py", "Test Task", "REVIEWED?", "YES!", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("record_review.py", proc.stderr)
@@ -685,10 +685,10 @@ class UpdateStatusTests(FixtureCase):
         self.assertEqual(second.returncode, 2)
         self.assertIn("already YES!", second.stderr)
 
-    def test_master_cannot_set_worker_gate(self):
+    def test_orchestrator_cannot_set_worker_gate(self):
         self.make_task()
         proc = self.run_cli(
-            "update_status.py", "Test Task", "STARTED?", "YES!", "--role", "master"
+            "update_status.py", "Test Task", "STARTED?", "YES!", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 2)
 
@@ -709,7 +709,7 @@ class UpdateStatusTests(FixtureCase):
             "WORKER:",
             "sa-9",
             "--role",
-            "master",
+            "orchestrator",
             "--prev",
             "sa-0-6e72aacb",
         )
@@ -724,7 +724,7 @@ class UpdateStatusTests(FixtureCase):
             "WORKER:",
             "sa-10",
             "--role",
-            "master",
+            "orchestrator",
             "--prev",
             "sa-9",
         )
@@ -745,7 +745,7 @@ class UpdateStatusTests(FixtureCase):
                     "WORKER:",
                     "sa-%d" % index,
                     "--role",
-                    "master",
+                    "orchestrator",
                     "--prev",
                     previous,
                 )
@@ -766,7 +766,7 @@ class UpdateStatusTests(FixtureCase):
             "WORKER:",
             "x OTHER: y",
             "--role",
-            "master",
+            "orchestrator",
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("OTHER:", proc.stderr)
@@ -784,23 +784,23 @@ class UpdateTaskTests(FixtureCase):
     def test_history_requires_worker(self):
         self.make_task()
         proc = self.run_cli(
-            "update_task.py", "Test Task", "history", "Prior work.", "--role", "master"
+            "update_task.py", "Test Task", "history", "Prior work.", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("worker", proc.stderr)
 
-    def test_description_requires_master(self):
+    def test_description_requires_orchestrator(self):
         self.make_task()
         proc = self.run_cli(
             "update_task.py", "Test Task", "description", "Words.", "--role", "worker"
         )
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("master", proc.stderr)
+        self.assertIn("orchestrator", proc.stderr)
 
-    def test_qa_accepts_master(self):
+    def test_qa_accepts_orchestrator(self):
         task = self.make_task()
         proc = self.run_cli(
-            "update_task.py", "Test Task", "qa", "An (answered).", "--role", "master"
+            "update_task.py", "Test Task", "qa", "An (answered).", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("An (answered).", agentics.section_body(task, "qa"))
@@ -879,7 +879,7 @@ class UpdateTaskTests(FixtureCase):
             task_md="## Task\n\nTask body\n\n## Clarification Q&A\n\n"
         )
         proc = self.run_cli(
-            "update_task.py", "Test Task", "description", "Words.", "--role", "master"
+            "update_task.py", "Test Task", "description", "Words.", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         text = (task / "task.md").read_text(encoding="utf-8")
@@ -889,7 +889,7 @@ class UpdateTaskTests(FixtureCase):
     def test_missing_anchor_refused(self):
         self.make_task(task_md="# Notes\n\nNothing.\n")
         proc = self.run_cli(
-            "update_task.py", "Test Task", "description", "Words.", "--role", "master"
+            "update_task.py", "Test Task", "description", "Words.", "--role", "orchestrator"
         )
         self.assertEqual(proc.returncode, 2)
         self.assertIn("## Task", proc.stderr)
@@ -972,7 +972,7 @@ REFERENCE_MOD_JSON = """{
 \t\t"when to use": "when headfull visual confirmation is needed."
 \t},
 \t{
-\t\t"name": "task_master",
+\t\t"name": "orchestrator",
 \t\t"when to use": "when critic's headfull visual tests aren't completely confident."
 \t}
   ],
@@ -1031,7 +1031,7 @@ class ModsTests(FixtureCase):
             "mod: sbox-automation (user/mods/sbox-automation)\n"
             "  Description: Automating headfull task verification. See README.md for usage.\n"
             "  critic: when headfull visual confirmation is needed.\n"
-            "  task_master: when critic's headfull visual tests aren't completely confident.\n",
+            "  orchestrator: when critic's headfull visual tests aren't completely confident.\n",
         )
 
     def test_mods_are_listed_in_folder_order(self):

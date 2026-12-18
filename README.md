@@ -9,7 +9,7 @@ role should read, ask, and decide. Nothing that a script can write
 gets hand-edited, so the task board cannot drift out of sync with what
 actually happened.
 
-Four roles run on the scripts. A Task Master plans the work and
+Four roles run on the scripts. The Orchestrator plans the work and
 dispatches it. Workers do the tasks. A Review Critic decides whether
 the work is done or needs changes. A Closer decides a task cannot be
 done. You are the Director: you assign work, answer the questions the

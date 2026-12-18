@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 FIELDS = ["STARTED?", "CLARIFIED?", "HISTORY?", "REVIEWED?", "DONE?", "WORKER:", "OTHER:"]
-ROLES = ("worker", "critic", "closer", "master")
+ROLES = ("worker", "critic", "closer", "orchestrator")
 
 # A field value may never carry a field token: the header has one of each.
 TOKEN_RE = re.compile(
@@ -657,8 +657,8 @@ def validate_update(role, field, current_fields, new_value) -> None:
         if role_name == "critic":
             raise TaskError("critic cannot set REVIEWED? via update_status; use record_review.py")
         if value == "IN-PROCESS!":
-            if role_name != "master":
-                raise TaskError("REVIEWED? IN-PROCESS! may only be set by master")
+            if role_name != "orchestrator":
+                raise TaskError("REVIEWED? IN-PROCESS! may only be set by orchestrator")
             if current == "IN-PROCESS!":
                 raise TaskError("REVIEWED? already IN-PROCESS!")
             if current != "NO!":
@@ -678,8 +678,8 @@ def validate_update(role, field, current_fields, new_value) -> None:
         )
 
     if name == "WORKER:":
-        if role_name != "master":
-            raise TaskError("WORKER: may only be set by master")
+        if role_name != "orchestrator":
+            raise TaskError("WORKER: may only be set by orchestrator")
         if " OTHER:" in value:
             raise TaskError("WORKER: value may not contain ' OTHER:'")
         if current == value:
@@ -687,8 +687,8 @@ def validate_update(role, field, current_fields, new_value) -> None:
         return
 
     if name == "OTHER:":
-        if role_name != "master":
-            raise TaskError("OTHER: may only be set by master")
+        if role_name != "orchestrator":
+            raise TaskError("OTHER: may only be set by orchestrator")
         if current == value:
             raise TaskError(f"OTHER: already {value}")
         return
