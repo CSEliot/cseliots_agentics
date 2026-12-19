@@ -29,7 +29,7 @@ import agentics_notify  # noqa: E402
 import notify  # noqa: E402
 import set_channel  # noqa: E402
 
-OWNED_SCRIPTS = ("agentics.py", "agentics_notify.py", "notify.py", "set_channel.py")
+OWNED_SCRIPTS = ("agentics.py", "agentics_notify.py", "agentics_directors.py", "notify.py", "set_channel.py")
 
 BASE_CONFIG = {
     "channels": [
@@ -731,12 +731,16 @@ class SetChannelTests(NotifyCase):
         )
         self.assertEqual(code, 0)
         self.assertIn("channel signal: live -> live", out)
+        self.assertIn("director: PRIMARY", out)
 
         config = agentics_notify.load_config(self.fw)
         self.assertEqual(config["channels"][0]["state"], "live")
         self.assertEqual(config["channels"][0]["note"], "403 on every POST")
+        self.assertRegex(
+            config["channels"][0]["changed_by"], r"^PRIMARY \d{4}-\d{2}-\d{2} \d{2}:\d{2}$"
+        )
         self.assertEqual(config["channels"][1], BASE_CONFIG["channels"][1])
-        self.assertIn('      "note": "403 on every POST"\n    }', self.read(path))
+        self.assertIn('"note": "403 on every POST"', self.read(path))
 
     def test_set_channel_state_round_trip_preserves_other_bytes_and_note(self):
         self.write_channels(list(BASE_CONFIG["channels"]))
@@ -760,8 +764,10 @@ class SetChannelTests(NotifyCase):
         self.assertEqual(signal["note"], "unbanned 2026-12-03")
         self.assertEqual(signal["params"], BASE_CONFIG["channels"][0]["params"])
         self.assertEqual(ntfy["state"], "suspended")
+        self.assertRegex(ntfy["changed_by"], r"^PRIMARY \d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
         self.assertEqual(
-            list(ntfy.keys()), ["name", "driver", "params", "priority", "state"]
+            list(ntfy.keys()),
+            ["name", "driver", "params", "priority", "state", "changed_by"],
         )
 
         code, out, _err = self.run_main(
@@ -791,12 +797,48 @@ class SetChannelTests(NotifyCase):
         self.assertEqual(code, 0)
         rewritten = self.read(path)
         self.assertIn(hand_signal, rewritten)
-        self.assertNotIn("\r", rewritten)
+        self.assertNotIn(chr(13), rewritten)
         self.assertTrue(rewritten.endswith("}\n"))
-        self.assertEqual(len(rewritten), len(hand) + len("suspended") - len("live"))
+        parsed = json.loads(rewritten)
+        changed_by = parsed["channels"][1]["changed_by"]
+        self.assertRegex(changed_by, r"^PRIMARY \d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
         expected = json.loads(hand)
         expected["channels"][1]["state"] = "suspended"
-        self.assertEqual(json.loads(rewritten), expected)
+        expected["channels"][1]["changed_by"] = changed_by
+        self.assertEqual(parsed, expected)
+
+    def test_set_channel_known_director_uses_canonical_spelling(self):
+        self.write_channels(list(BASE_CONFIG["channels"]))
+        self.write(
+            self.fw / "user" / "directors.json",
+            json.dumps({"default": "PRIMARY", "directors": ["PRIMARY", "Alice"]}, indent=2) + "\n",
+        )
+        code, out, err = self.run_main(
+            set_channel,
+            ["ntfy", "suspended", "--role", "director", "--director", "alice"],
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("director: Alice", out)
+        config = agentics_notify.load_config(self.fw)
+        self.assertRegex(
+            config["channels"][1]["changed_by"], r"^Alice \d{4}-\d{2}-\d{2} \d{2}:\d{2}$"
+        )
+
+    def test_set_channel_unknown_director_refused_without_write(self):
+        self.write_channels(list(BASE_CONFIG["channels"]))
+        self.write(
+            self.fw / "user" / "directors.json",
+            json.dumps({"default": "PRIMARY", "directors": ["PRIMARY", "Alice"]}, indent=2) + "\n",
+        )
+        path = self.fw / "user" / "channels.json"
+        before = path.read_bytes()
+        code, _out, err = self.run_main(
+            set_channel,
+            ["ntfy", "suspended", "--role", "director", "--director", "Ghost"],
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("ERROR: unknown director: Ghost", err)
+        self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == "__main__":

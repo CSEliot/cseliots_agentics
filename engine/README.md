@@ -11,7 +11,7 @@ in production: changes go through the review flow. Per-harness mechanics files
 are engine-built-in under `engine/harness/`, one per harness — the running
 harness's file is required by the engine. `install/` at the framework root is
 user-facing tooling for known harnesses, outside the frozen set. `user/` holds
-host-specific data (`channels.json`, `tiers.json`, `harness.json`).
+host-specific data (`channels.json`, `directors.json`, `tiers.json`, `harness.json`).
 `.task_template/` at the framework root is the per-task template, never edited,
 only copied by `create_task.py`. `tasks/`, `archive/`, and `session-latest.md`
 are live state.
@@ -290,25 +290,72 @@ python engine/notify.py TASK MESSAGE --kind clarify --all
 python engine/notify.py TASK "ready for Director sign-off: one-line summary" --kind report --dry-run
 ```
 
-### set_channel.py NAME live|suspended --role director [--note TEXT]
+### set_channel.py NAME live|suspended --role director [--note TEXT] [--director NAME]
 
 Flips one channel's `state` in `user/channels.json`. Channel state is
 Director-owned: `--role` is required and any value other than `director` is
 refused. `--note` replaces that channel's note; every other field and entry is
-rewritten unchanged.
+rewritten unchanged. On every successful change the entry's optional
+`changed_by` key is set to `"<NAME> YYYY-MM-DD HH:MM"`, where `<NAME>` is the
+canonical stored spelling resolved from `--director` (the default director when
+`--director` is omitted or empty; an unknown name is refused). The output keeps
+the `channel <name>: <old> -> <new>` line and adds `director: <NAME>`.
 
 ```
 python engine/set_channel.py ntfy suspended --role director --note "403 on every POST"
+python engine/set_channel.py ntfy live --role director --director Alice
 ```
 
-### archive_task.py TASK_NAME --role director
+### archive_task.py TASK_NAME --role director [--director NAME]
 
-Moves `tasks/TASK_NAME` to `archive/tasks/TASK_NAME`. Requires
-`--role director`, `DONE?` equal to `YES!` or `FAILED!`, and an absent
-destination.
+Signs the task off under `## Director Sign-off` in `task.md` with one dated
+entry `YYYY-MM-DD HH:MM - Sign-off: <NAME>`, then moves `tasks/TASK_NAME` to
+`archive/tasks/TASK_NAME`. Requires `--role director`, `DONE?` equal to `YES!`
+or `FAILED!`, and an absent destination; every refusal happens before any stamp
+is written. `<NAME>` is resolved from `--director` case-insensitively to its
+stored spelling (the default director when omitted or empty; an unknown name is
+refused). A task whose `task.md` has no `## Director Sign-off` heading gets the
+heading appended at the end of the file with the entry beneath it. Prints
+`archived <task> -> <destination>` and `signed off: <NAME> (YYYY-MM-DD HH:MM)`.
 
 ```
 python engine/archive_task.py TASK_NAME --role director
+python engine/archive_task.py TASK_NAME --role director --director Alice
+```
+
+### directors.py list|add|remove|rename|default [--role director]
+
+Manages the director names in `user/directors.json`, whose shape is
+`{"default": "PRIMARY", "directors": ["PRIMARY"]}`. An absent file means that
+implicit registry on every read; the first mutation creates the file. A
+malformed or contradictory file (bad JSON, wrong keys, empty list, duplicate
+names case-insensitively, a default that is not a member, an invalid name) is a
+refusal `ERROR: cannot read directors.json: <detail>` (exit 2), never a
+fallback.
+
+Director names are trimmed, non-empty, contain no newlines or control
+characters, and are at most 64 characters. Names are stored as typed;
+uniqueness and lookup are case-insensitive, and lookups return the stored
+spelling. The default director is the one used when a command takes no
+`--director`.
+
+| verb | behavior |
+| --- | --- |
+| `list` | prints `directors: NAME (default), NAME2, ...` in stored order; needs no `--role` |
+| `add NAME` | adds a new name; refuses a case-insensitive duplicate (`director already exists: X`) |
+| `remove NAME` | removes a non-default name; refuses an unknown name and refuses the current default (`the default director cannot be removed; rename it or make another name the default first`) |
+| `rename OLD NEW` | renames a known director; refuses an unknown `OLD` or a `NEW` already used by another name; renaming the default moves the default to `NEW` (case-only rename allowed) |
+| `default NAME` | makes a known director the default; refuses an unknown name or an unchanged default (`no change: default director is already X`) |
+
+Every mutation requires `--role director`; a missing or different role is a
+refusal. Each mutation prints one confirmation line and exits 0.
+
+```
+python engine/directors.py list
+python engine/directors.py add Alice --role director
+python engine/directors.py rename Alice Alicia --role director
+python engine/directors.py default Alicia --role director
+python engine/directors.py remove Alice --role director
 ```
 
 ## Mods

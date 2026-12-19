@@ -53,8 +53,9 @@ SECTION_HEADINGS = {
     "closure-review": ("### Closure Review", 3),
     "qa": ("## Clarification Q&A", 2),
     "history": ("## Relevant History", 2),
+    "sign-off": ("## Director Sign-off", 2),
 }
-SECTION_ORDER = ["description", "work-review", "closure-review", "qa", "history"]
+SECTION_ORDER = ["description", "work-review", "closure-review", "qa", "history", "sign-off"]
 
 SECTION_ALIASES = {
     "description": "description",
@@ -74,6 +75,9 @@ SECTION_ALIASES = {
     "review": "work-review",
     "closure-review": "closure-review",
     "closurereview": "closure-review",
+    "sign-off": "sign-off",
+    "signoff": "sign-off",
+    "director-sign-off": "sign-off",
 }
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
@@ -455,6 +459,10 @@ def _ensure_section(lines, key):
         if later_found:
             insert_at = later_found[0]
             break
+    if insert_at is None and position == len(SECTION_ORDER) - 1:
+        # A trailing protocol section belongs at the end of the file, after any
+        # non-protocol headings an older task may still carry.
+        insert_at = len(lines)
     if insert_at is None:
         for previous in reversed(SECTION_ORDER[:position]):
             prev_found = _find_section(lines, previous)

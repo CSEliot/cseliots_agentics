@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Setup wizard: declare the harness, the orchestrator model, and the two tiers.
+"""Setup wizard: declare the harness, the orchestrator model, the two tiers, and
+the director names.
 
-The README promises three answers - which harness you run, which model runs your
-orchestrator session, and which models run your large and small tasks - written
-into `user/harness.json` and `user/tiers.json`. This script asks for them, prints
-every write with its exact content, and touches nothing before the final yes.
+The README promises the answers - which harness you run, which model runs your
+orchestrator session, which models run your large and small tasks, and the
+director names - written into `user/harness.json`, `user/tiers.json` and
+`user/directors.json`. This script asks for them, prints every write with its
+exact content, and touches nothing before the final yes.
 
   py -3 install/setup.py             the wizard
   py -3 install/setup.py --self-test its own checks, against a tempdir
@@ -15,17 +17,21 @@ host (the framework's engine commands are spelled `python engine/...`).
 The prompts, in order: the harness name (default: the existing declaration, else
 "hermes"), the orchestrator model for the Orchestrator session (default: the current
 `hermes config get delegation.model` answer when reachable), the large tier's
-model, provider, reasoning and use_when, the small tier's four, then the final
-yes. A harness file that does not exist under `engine/harness/` is a warning, not
+model, provider, reasoning and use_when, the small tier's four, the default
+director name (default: the existing `user/directors.json` default, else PRIMARY)
+and optional additional director names until a blank answer, then the final yes.
+A harness file that does not exist under `engine/harness/` is a warning, not
 a refusal: the engine refuses every command until it exists, and the make-harness
 guide walks an AI through writing one.
 
-The wizard writes exactly two files, both under `user/`, with LF line endings:
+The wizard writes exactly three files, all under `user/`, with LF line endings:
 harness.json is `{"name": "<harness_name>"}`; tiers.json is `{"tiers": [...]}`
 with the fixed names `large` and `small`, largest row first because the first row
 is the review floor. Rows are `tier`, `use_when`, `model`, `provider`,
 `reasoning`, `state` (`live`) — exactly the six keys the tiers backend
-accepts, nothing else. The only command it may run is
+accepts, nothing else. directors.json is `{"default": "<name>", "directors":
+["<name>", ...]}` with the default first and always a member, names unique
+case-insensitively. The only command it may run is
 `hermes config set delegation.model <value>`, and only when the harness is
 `hermes`, an orchestrator model was answered, and the value differs from the
 current one; the read, the set and the read-back go through the same injected
@@ -60,7 +66,14 @@ from typing import Callable, Mapping, Optional, Sequence
 
 HARNESS_REL = Path("user") / "harness.json"
 TIERS_REL = Path("user") / "tiers.json"
+DIRECTORS_REL = Path("user") / "directors.json"
 HARNESS_DIR_REL = Path("engine") / "harness"
+
+#: The implicit director name when user/directors.json is absent.
+DEFAULT_DIRECTOR_NAME = "PRIMARY"
+MAX_DIRECTOR_NAME_LENGTH = 64
+DEFAULT_DIRECTOR_LABEL = "Default Director Name When None Given (currently: %s)"
+ADDITIONAL_DIRECTOR_LABEL = "Additional director name (blank to finish)"
 
 #: The Hermes setting the Orchestrator session's model lives in.
 MODEL_SETTING = "delegation.model"
@@ -153,12 +166,30 @@ def tiers_document(rows: Sequence[Mapping]) -> dict:
     return {"tiers": list(rows)}
 
 
+def directors_document(default: str, extras: Sequence[str]) -> dict:
+    """The directors.json content: the default first and always a member,
+    names deduped case-insensitively, extras in entered order."""
+    names = []
+    seen = set()
+    for value in [default] + list(extras):
+        key = value.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        names.append(value)
+    return {"default": default, "directors": names}
+
+
 def harness_path(root: Path) -> Path:
     return Path(root) / HARNESS_REL
 
 
 def tiers_path(root: Path) -> Path:
     return Path(root) / TIERS_REL
+
+
+def directors_path(root: Path) -> Path:
+    return Path(root) / DIRECTORS_REL
 
 
 def harness_file(root: Path, name: str) -> Path:
@@ -250,6 +281,46 @@ def validate_harness_name(name: str) -> Optional[str]:
     if name in (".", ".."):
         return "a harness name cannot be %r." % name
     return None
+
+
+def validate_director_name(name: str) -> Optional[str]:
+    """Why `name` cannot be a director name, or None when it can.
+
+    Names are trimmed by the caller; an empty value, a control character (which
+    would break the single-line records the engine writes), or more than 64
+    characters are refused here.
+    """
+    if not name:
+        return "a director name is required."
+    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+        return "a director name cannot contain control characters: %r." % name
+    if len(name) > MAX_DIRECTOR_NAME_LENGTH:
+        return "a director name cannot be longer than %d characters." % MAX_DIRECTOR_NAME_LENGTH
+    return None
+
+
+def read_directors_default(root: Path) -> tuple:
+    """``(default, status)``: the configured default director name and one of
+    absent/ok/invalid. An absent file is the implicit PRIMARY; an unreadable or
+    malformed file also reads as PRIMARY but reports invalid so the caller can warn."""
+    path = directors_path(root)
+    if not path.is_file():
+        return DEFAULT_DIRECTOR_NAME, "absent"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return DEFAULT_DIRECTOR_NAME, "invalid"
+    if not isinstance(data, dict):
+        return DEFAULT_DIRECTOR_NAME, "invalid"
+    value = data.get("default")
+    if not isinstance(value, str):
+        return DEFAULT_DIRECTOR_NAME, "invalid"
+    value = value.strip()
+    if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        return DEFAULT_DIRECTOR_NAME, "invalid"
+    if len(value) > MAX_DIRECTOR_NAME_LENGTH:
+        return DEFAULT_DIRECTOR_NAME, "invalid"
+    return value, "ok"
 
 
 def validate_field(label: str, value: str) -> Optional[str]:
@@ -491,6 +562,11 @@ class Wizard:
         raw = (self.input_fn or builtins.input)(prompt)
         return "" if raw is None else raw.strip()
 
+    def ask_exact(self, prompt: str) -> str:
+        """One prompt line with the prompt text exactly as given, trimmed answer."""
+        raw = (self.input_fn or builtins.input)(prompt)
+        return "" if raw is None else raw.strip()
+
     def ask_valid(
         self,
         label: str,
@@ -530,13 +606,14 @@ class Wizard:
             name = self.step_harness(root)
             model = self.step_orchestrator(root, name)
             rows = self.step_tiers(root)
-            self.step_plan(root, name, rows, model)
+            directors = self.step_directors(root)
+            self.step_plan(root, name, rows, model, directors)
             if not self.confirm():
                 self.say("")
                 self.say("nothing written")
                 self.declined = True
                 return 0
-            self.apply(root, name, rows, model)
+            self.apply(root, name, rows, model, directors)
         except Refusal as exc:
             self.refuse_line(str(exc))
             return 2
@@ -579,7 +656,7 @@ class Wizard:
         declared = read_declaration(root)
         available = harness_names(root)
         self.say("")
-        self.say("1/3  harness")
+        self.say("1/4  harness")
         self.detail(
             "current declaration: %s"
             % (
@@ -609,7 +686,7 @@ class Wizard:
 
     def step_orchestrator(self, root: Path, name: str) -> str:
         self.say("")
-        self.say("2/3  orchestrator model (the Orchestrator session)")
+        self.say("2/4  orchestrator model (the Orchestrator session)")
         default = None
         if name == DEFAULT_HARNESS:
             try:
@@ -663,7 +740,7 @@ class Wizard:
 
     def step_tiers(self, root: Path) -> list:
         self.say("")
-        self.say("3/3  task tiers")
+        self.say("3/4  task tiers")
         rows, status = read_rows(root)
         if status == "invalid":
             self.warn(
@@ -715,18 +792,94 @@ class Wizard:
             collected.append(tier_row(name, use_when, model, provider, reasoning))
         return collected
 
+    # -- 4. directors --------------------------------------------------
+
+    def step_directors(self, root: Path) -> tuple:
+        self.say("")
+        self.say("4/4  directors")
+        current, status = read_directors_default(root)
+        if status == "invalid":
+            self.warn(
+                "user/directors.json is unreadable or malformed; PRIMARY is shown as "
+                "the current default and the file will be REPLACED if you confirm."
+            )
+        self.detail("blank keeps the current default director name")
+
+        default = None
+        for _attempt in range(MAX_ATTEMPTS):
+            raw = self.ask_exact(DEFAULT_DIRECTOR_LABEL % current + ": ")
+            if not raw:
+                default = current
+                break
+            problem = validate_director_name(raw)
+            if problem:
+                self.detail(problem)
+                continue
+            default = raw
+            break
+        if default is None:
+            raise Refusal(
+                "default director name: no usable answer after %d attempts." % MAX_ATTEMPTS
+            )
+
+        self.detail("additional director names are optional; a blank answer finishes")
+        extras: list = []
+        invalid_attempts = 0
+        while True:
+            raw = self.ask_exact(ADDITIONAL_DIRECTOR_LABEL + ": ")
+            if not raw:
+                break
+            problem = validate_director_name(raw)
+            if problem is None and raw.lower() == default.lower():
+                problem = (
+                    "director %r is already the default name; names are case-insensitive." % raw
+                )
+            if problem is None:
+                for existing in extras:
+                    if existing.lower() == raw.lower():
+                        problem = (
+                            "director %r is already listed; names are case-insensitive." % raw
+                        )
+                        break
+            if problem:
+                invalid_attempts += 1
+                self.detail(problem)
+                if invalid_attempts >= MAX_ATTEMPTS:
+                    raise Refusal(
+                        "additional director names: no usable answer after %d attempts."
+                        % MAX_ATTEMPTS
+                    )
+                continue
+            invalid_attempts = 0
+            extras.append(raw)
+        self.detail(
+            "directors: default %r, %s" % (default, plural(len(extras), "additional name"))
+        )
+        return default, extras
+
     # -- 5. the plan ---------------------------------------------------
 
-    def step_plan(self, root: Path, name: str, rows: Sequence[Mapping], model: str) -> None:
+    def step_plan(
+        self,
+        root: Path,
+        name: str,
+        rows: Sequence[Mapping],
+        model: str,
+        directors: tuple,
+    ) -> None:
         self.say("")
         self.say("plan")
         harness_text = render_json(harness_declaration(name))
         tiers_text = render_json(tiers_document(rows))
+        directors_text = render_json(directors_document(directors[0], directors[1]))
         self.detail("write %s" % harness_path(root))
         for line in harness_text.rstrip("\n").splitlines():
             self.say("       " + line)
         self.detail("write %s" % tiers_path(root))
         for line in tiers_text.rstrip("\n").splitlines():
+            self.say("       " + line)
+        self.detail("write %s" % directors_path(root))
+        for line in directors_text.rstrip("\n").splitlines():
             self.say("       " + line)
         if name == DEFAULT_HARNESS and model and self.pending_model:
             self.detail(
@@ -746,15 +899,35 @@ class Wizard:
 
     # -- 6. apply ------------------------------------------------------
 
-    def apply(self, root: Path, name: str, rows: Sequence[Mapping], model: str) -> None:
+    def apply(
+        self,
+        root: Path,
+        name: str,
+        rows: Sequence[Mapping],
+        model: str,
+        directors: tuple,
+    ) -> None:
         self.actions.confirmed = True
         harness_text = render_json(harness_declaration(name))
         tiers_text = render_json(tiers_document(rows))
+        directive = directors_document(directors[0], directors[1])
+        directors_text = render_json(directive)
         harness_target = self.actions.write_bytes(root / HARNESS_REL, harness_text.encode("utf-8"))
         tiers_target = self.actions.write_bytes(root / TIERS_REL, tiers_text.encode("utf-8"))
+        directors_target = self.actions.write_bytes(
+            root / DIRECTORS_REL, directors_text.encode("utf-8")
+        )
         self.say("")
         self.detail('wrote %s: {"name": "%s"}' % (harness_target, name))
         self.detail("wrote %s: %s" % (tiers_target, plural(len(rows), "tier")))
+        self.detail(
+            "wrote %s: default %s, %s"
+            % (
+                directors_target,
+                directive["default"],
+                plural(len(directive["directors"]), "director"),
+            )
+        )
         if not (name == DEFAULT_HARNESS and model and self.pending_model):
             if name == DEFAULT_HARNESS and model:
                 self.detail("no command run: %s is already %r" % (MODEL_SETTING, model))
@@ -764,7 +937,7 @@ class Wizard:
             self.set_model(model)
         except Refusal as exc:
             raise Refusal(
-                "%s The two files were written, so only the orchestrator setting is "
+                "%s The three files were written, so only the orchestrator setting is "
                 "outstanding." % exc
             )
         self.detail("done: restart the session so the Orchestrator picks the setting up")
@@ -859,6 +1032,14 @@ class MissingCli:
 
 
 EXPECTED_HARNESS_TEXT = '{\n  "name": "hermes"\n}\n'
+EXPECTED_DIRECTORS_TEXT = (
+    "{\n"
+    '  "default": "PRIMARY",\n'
+    '  "directors": [\n'
+    '    "PRIMARY"\n'
+    "  ]\n"
+    "}\n"
+)
 EXPECTED_TIERS_TEXT = (
     "{\n"
     '  "tiers": [\n'
@@ -894,6 +1075,8 @@ EXPECTED_PROMPTS = [
     "small tier provider",
     "small tier reasoning",
     "small tier use_when",
+    "Default Director Name When None Given (currently: PRIMARY)",
+    "Additional director name (blank to finish)",
     "write these files",
 ]
 
@@ -907,7 +1090,7 @@ def _snapshot(root: Path) -> dict:
     return snapshot
 
 
-def _fake_framework(root: Path, mechanics: Sequence[str] = ("hermes",), harness: Optional[str] = None, tiers: Optional[str] = None) -> Path:
+def _fake_framework(root: Path, mechanics: Sequence[str] = ("hermes",), harness: Optional[str] = None, tiers: Optional[str] = None, directors: Optional[str] = None) -> Path:
     """A framework root with the engine/ and user/ shape the wizard insists on."""
     (root / HARNESS_DIR_REL).mkdir(parents=True, exist_ok=True)
     for name in mechanics:
@@ -917,6 +1100,8 @@ def _fake_framework(root: Path, mechanics: Sequence[str] = ("hermes",), harness:
         (root / HARNESS_REL).write_text(harness, encoding="utf-8")
     if tiers is not None:
         (root / TIERS_REL).write_text(tiers, encoding="utf-8")
+    if directors is not None:
+        (root / DIRECTORS_REL).write_text(directors, encoding="utf-8")
     return root
 
 
@@ -926,8 +1111,10 @@ class ScriptedInput:
     def __init__(self, answers: Sequence[str]) -> None:
         self.queue = list(answers)
         self.prompts: list = []
+        self.raw_prompts: list = []
 
     def __call__(self, prompt: str = "") -> str:
+        self.raw_prompts.append(prompt)
         label = prompt.split(" [", 1)[0].rstrip(": ").strip()
         self.prompts.append(label)
         if not self.queue:
@@ -958,7 +1145,7 @@ def _scripted_run(
         code = wizard.run()
     finally:
         builtins.input = saved
-    return code, out.getvalue(), err.getvalue(), fake, script.prompts
+    return code, out.getvalue(), err.getvalue(), fake, script.prompts, script.raw_prompts
 
 
 def self_test(out: Optional[io.TextIOBase] = None) -> int:
@@ -989,14 +1176,15 @@ def _self_test_body(checks: Checks) -> Checks:
         checks.begin("fresh install")
         root_a = _fake_framework(base / "a")
         cli_a = FakeCli()
-        code, said, err, cli_a, prompts_a = _scripted_run(
+        code, said, err, cli_a, prompts_a, raw_a = _scripted_run(
             root_a,
-            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "y"],
+            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "", "", "y"],
             cli=cli_a,
         )
         checks.that(code == 0, "the wizard exited %d: %s" % (code, err.strip() or said[-400:]))
         harness_a = (root_a / HARNESS_REL).read_bytes()
         tiers_a = (root_a / TIERS_REL).read_bytes()
+        directors_a = (root_a / DIRECTORS_REL).read_bytes()
         checks.that(
             harness_a == EXPECTED_HARNESS_TEXT.encode("utf-8"),
             "user/harness.json is not the promised content: %r" % harness_a,
@@ -1005,14 +1193,32 @@ def _self_test_body(checks: Checks) -> Checks:
             tiers_a == EXPECTED_TIERS_TEXT.encode("utf-8"),
             "user/tiers.json is not the promised content: %r" % tiers_a,
         )
-        checks.that(b"\r\n" not in harness_a and b"\r\n" not in tiers_a, "a write is not LF-only")
-        checks.that(not tiers_a.startswith(b"\xef\xbb\xbf"), "a write carries a BOM")
+        checks.that(
+            directors_a == EXPECTED_DIRECTORS_TEXT.encode("utf-8"),
+            "user/directors.json is not the promised content: %r" % directors_a,
+        )
+        checks.that(
+            b"\r\n" not in harness_a and b"\r\n" not in tiers_a and b"\r\n" not in directors_a,
+            "a write is not LF-only",
+        )
+        checks.that(
+            not tiers_a.startswith(b"\xef\xbb\xbf") and not directors_a.startswith(b"\xef\xbb\xbf"),
+            "a write carries a BOM",
+        )
         checks.that(
             json.loads(tiers_a.decode("utf-8"))["tiers"][0]["tier"] == "large"
             and json.loads(tiers_a.decode("utf-8"))["tiers"][1]["tier"] == "small",
             "the tier rows are not large first, small second",
         )
         checks.that(prompts_a == EXPECTED_PROMPTS, "the prompt sequence was %r" % (prompts_a,))
+        checks.that(
+            "Default Director Name When None Given (currently: PRIMARY): " in raw_a,
+            "the default director prompt is not the exact promised text: %r" % (raw_a,),
+        )
+        checks.that(
+            raw_a.count("Default Director Name When None Given (currently: PRIMARY): ") == 1,
+            "the fresh run did not show (currently: PRIMARY) exactly once",
+        )
         checks.that(
             [call[:3] for call in cli_a.calls]
             == [
@@ -1053,9 +1259,9 @@ def _self_test_body(checks: Checks) -> Checks:
             ),
         )
         cli_b = FakeCli()
-        code, said_b, err_b, cli_b, prompts_b = _scripted_run(
+        code, said_b, err_b, cli_b, prompts_b, _raw_b = _scripted_run(
             root_b,
-            ["", "hy4", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "y"],
+            ["", "hy4", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "", "y"],
             cli=cli_b,
         )
         checks.that(code == 0, "the second run exited %d: %s" % (code, err_b.strip()))
@@ -1100,16 +1306,18 @@ def _self_test_body(checks: Checks) -> Checks:
         root_c = _fake_framework(base / "c")
         before = _snapshot(root_c)
         cli_c = FakeCli()
-        code, said_c, err_c, cli_c, prompts_c = _scripted_run(
+        code, said_c, err_c, cli_c, prompts_c, _raw_c = _scripted_run(
             root_c,
-            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "n"],
+            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "", "", "n"],
             cli=cli_c,
         )
         checks.that(code == 0, "declining must exit 0, got %d: %s" % (code, err_c.strip()))
         checks.that(_snapshot(root_c) == before, "declining wrote a file")
         checks.that(
-            not (root_c / HARNESS_REL).exists() and not (root_c / TIERS_REL).exists(),
-            "declining created user/harness.json or user/tiers.json",
+            not (root_c / HARNESS_REL).exists()
+            and not (root_c / TIERS_REL).exists()
+            and not (root_c / DIRECTORS_REL).exists(),
+            "declining created user/harness.json, user/tiers.json or user/directors.json",
         )
         checks.that("nothing written" in said_c, "declining does not say 'nothing written': %r" % said_c[-200:])
         checks.that(cli_c.sets == [], "declining still ran `hermes config set`")
@@ -1122,9 +1330,9 @@ def _self_test_body(checks: Checks) -> Checks:
         #    is asked again rather than defaulted silently.
         checks.begin("validation")
         root_d = _fake_framework(base / "d")
-        code, said_d, err_d, cli_d, _prompts = _scripted_run(
+        code, said_d, err_d, cli_d, _prompts, _raw_d = _scripted_run(
             root_d,
-            ["two words", "hermes", "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "y"],
+            ["two words", "hermes", "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "", "y"],
             cli=FakeCli(),
         )
         checks.that(code == 0, "the validation run exited %d: %s" % (code, err_d.strip()))
@@ -1169,25 +1377,26 @@ def _self_test_body(checks: Checks) -> Checks:
         # 6. A failing `hermes` is one refusal naming the command and the exit code.
         checks.begin("command failure")
         root_f = _fake_framework(base / "f")
-        code, said_f, err_f, cli_f, _prompts = _scripted_run(
+        code, said_f, err_f, cli_f, _prompts, _raw_f = _scripted_run(
             root_f,
-            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "y"],
+            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "", "", "y"],
             cli=FakeCli(fail=True),
         )
         checks.that(code == 2, "a failing hermes must exit 2, got %d" % code)
         checks.that(err_f.startswith("ERROR: "), "the failure is not one ERROR line: %r" % err_f[:80])
         checks.that("exited 1" in err_f, "the refusal does not name the exit code: %r" % err_f.strip())
         checks.that("simulated hermes failure" in err_f, "the CLI's own detail is dropped")
-        checks.that("The two files were written" in err_f, "the refusal does not say the files were written")
+        checks.that("The three files were written" in err_f, "the refusal does not say the files were written")
         checks.that("Traceback" not in err_f, "a failing command produced a traceback")
 
         # 7. A read-back that disagrees is a refusal, not a success report.
         checks.begin("read-back")
         root_g = _fake_framework(base / "g")
-        code, said_g, err_g, cli_g, _prompts = _scripted_run(
+        cli_g = FakeCli(ignore_set=True)
+        code, said_g, err_g, cli_g, _prompts, _raw_g = _scripted_run(
             root_g,
-            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "y"],
-            cli=FakeCli(ignore_set=True),
+            ["", "hy4", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "", "", "y"],
+            cli=cli_g,
         )
         checks.that(code == 2, "a stale read-back must exit 2, got %d" % code)
         checks.that(
@@ -1199,9 +1408,9 @@ def _self_test_body(checks: Checks) -> Checks:
         checks.begin("already set")
         root_h = _fake_framework(base / "h")
         cli_h = FakeCli(model="hy4")
-        code, said_h, err_h, cli_h, _prompts = _scripted_run(
+        code, said_h, err_h, cli_h, _prompts, _raw_h = _scripted_run(
             root_h,
-            ["", "", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "y"],
+            ["", "", "hy4", "opencode-go", "", "", "hy4-flash", "opencode-go", "", "", "", "", "y"],
             cli=cli_h,
         )
         checks.that(code == 0, "the already-set run exited %d: %s" % (code, err_h.strip()))
@@ -1219,9 +1428,9 @@ def _self_test_body(checks: Checks) -> Checks:
         checks.begin("no hermes on PATH")
         root_i = _fake_framework(base / "i")
         missing_cli = MissingCli()
-        code, said_i, err_i, missing_cli, _prompts = _scripted_run(
+        code, said_i, err_i, missing_cli, _prompts, _raw_i = _scripted_run(
             root_i,
-            ["", "", "m1", "p1", "", "", "m2", "p2", "", "", "y"],
+            ["", "", "m1", "p1", "", "", "m2", "p2", "", "", "", "", "y"],
             cli=missing_cli,
         )
         checks.that(code == 0, "an unreachable hermes exited %d: %s" % (code, err_i.strip()))
@@ -1236,7 +1445,126 @@ def _self_test_body(checks: Checks) -> Checks:
             "the wizard did not finish writing when hermes was unreachable",
         )
 
-        # 10. The self-test reports a crash as a named failure, never a traceback.
+        # 10. Directors: an existing default is shown in the exact prompt and kept
+        #     by a blank answer, extras are collected until blank, duplicates are
+        #     refused and re-asked, and the file is default-first and deduped.
+        checks.begin("directors rerun and extras")
+        root_j = _fake_framework(
+            base / "j",
+            directors=render_json({"default": "Dana", "directors": ["Dana", "Eli"]}),
+        )
+        code, said_j, err_j, _cli_j, _prompts_j, raw_j = _scripted_run(
+            root_j,
+            ["", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "Eli", "eli", "Alex", "", "y"],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "the directors rerun exited %d: %s" % (code, err_j.strip()))
+        checks.that(
+            "Default Director Name When None Given (currently: Dana): " in raw_j,
+            "an existing custom default is not shown in the exact prompt: %r" % (raw_j,),
+        )
+        checks.that(
+            raw_j.count("Additional director name (blank to finish): ") == 4,
+            "the additional-name loop did not ask once per entry plus the blank: %r" % (raw_j,),
+        )
+        checks.that(
+            "is already listed" in said_j,
+            "a duplicate extra was not refused with a message: %r" % said_j[-600:],
+        )
+        checks.that(
+            "write %s" % directors_path(root_j) in said_j,
+            "the plan does not mention user/directors.json",
+        )
+        directors_j = json.loads((root_j / DIRECTORS_REL).read_text(encoding="utf-8"))
+        checks.that(
+            directors_j == {"default": "Dana", "directors": ["Dana", "Eli", "Alex"]},
+            "directors.json is not default-first with extras in order: %r" % (directors_j,),
+        )
+        checks.that(
+            directors_j["default"] in directors_j["directors"]
+            and directors_j["directors"][0] == directors_j["default"],
+            "the default is not the first member of directors",
+        )
+        checks.that(
+            len({name.lower() for name in directors_j["directors"]}) == len(directors_j["directors"]),
+            "directors.json carries a case-insensitive duplicate",
+        )
+
+        # 11. An invalid default is re-asked (control character, then too long),
+        #     the accepted name is trimmed, and an extra matching the default
+        #     case-insensitively is refused and re-asked.
+        checks.begin("directors validation")
+        root_k = _fake_framework(base / "k")
+        code, said_k, err_k, _cli_k, _prompts_k, raw_k = _scripted_run(
+            root_k,
+            [
+                "",
+                "",
+                "m1",
+                "p1",
+                "",
+                "u one",
+                "m2",
+                "p2",
+                "",
+                "u two",
+                "bad\x07name",
+                "x" * 65,
+                " Dana ",
+                "dana",
+                "",
+                "y",
+            ],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "the directors validation run exited %d: %s" % (code, err_k.strip()))
+        checks.that(
+            raw_k.count("Default Director Name When None Given (currently: PRIMARY): ") == 3,
+            "an invalid default was not re-asked twice: %r" % (raw_k,),
+        )
+        checks.that(
+            "cannot contain control characters" in said_k,
+            "a control character in a default was accepted: %r" % said_k[-600:],
+        )
+        checks.that(
+            "cannot be longer than 64 characters" in said_k,
+            "a 65-character default was accepted: %r" % said_k[-600:],
+        )
+        checks.that(
+            "already the default name" in said_k,
+            "an extra matching the default was not refused: %r" % said_k[-600:],
+        )
+        directors_k = json.loads((root_k / DIRECTORS_REL).read_text(encoding="utf-8"))
+        checks.that(
+            directors_k == {"default": "Dana", "directors": ["Dana"]},
+            "the trimmed default or refused extra did not land as promised: %r" % (directors_k,),
+        )
+
+        # 12. An unreadable directors.json is warned about, shown as PRIMARY, and
+        #     replaced; it never crashes the wizard.
+        checks.begin("directors unreadable")
+        root_l = _fake_framework(base / "l", directors="{not json")
+        code, said_l, err_l, _cli_l, _prompts_l, raw_l = _scripted_run(
+            root_l,
+            ["", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "", "y"],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "an unreadable directors.json exited %d: %s" % (code, err_l.strip()))
+        checks.that(
+            "Default Director Name When None Given (currently: PRIMARY): " in raw_l,
+            "an unreadable directors.json did not show PRIMARY: %r" % (raw_l,),
+        )
+        checks.that(
+            "unreadable or malformed" in said_l,
+            "an unreadable directors.json is not warned about: %r" % said_l[-600:],
+        )
+        checks.that(
+            json.loads((root_l / DIRECTORS_REL).read_text(encoding="utf-8"))
+            == {"default": "PRIMARY", "directors": ["PRIMARY"]},
+            "an unreadable directors.json was not replaced with the answer",
+        )
+
+        # 13. The self-test reports a crash as a named failure, never a traceback.
         checks.begin("self-test catch-all")
         saved_body = globals()["_self_test_body"]
 
@@ -1269,12 +1597,20 @@ FLOW_TEXT = (
     "                            answers, else none; blank leaves it as it is\n"
     "  3 large tier              model, provider, reasoning (default high), use_when\n"
     "  4 small tier              model, provider, reasoning (default high), use_when\n"
-    "  5 write these files       the plan above it; any answer but y/yes writes nothing\n"
+    "  5 default director        'Default Director Name When None Given (currently: <name>)'\n"
+    "                            blank keeps the current default (PRIMARY when unset);\n"
+    "                            an invalid name is asked again\n"
+    "  6 additional directors    'Additional director name (blank to finish)' in a loop;\n"
+    "                            blank ends it; duplicates are refused and re-asked\n"
+    "  7 write these files       the plan above it; any answer but y/yes writes nothing\n"
     "\n"
     "writes, only after the final yes:\n"
     "  user/harness.json         {\"name\": \"<harness_name>\"}\n"
     "  user/tiers.json           {\"tiers\": [large row, small row]} - first row is the\n"
     "                            review floor, so large is written first\n"
+    "  user/directors.json       {\"default\": \"<name>\", \"directors\": [<default>, ...]} -\n"
+    "                            default first and always a member, names unique\n"
+    "                            case-insensitively\n"
     "  hermes config set         delegation.model <value>, only on the hermes harness and\n"
     "                            only when the value differs; read back to prove it took\n"
     "\n"

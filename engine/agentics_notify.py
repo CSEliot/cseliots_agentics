@@ -32,7 +32,7 @@ RECORD_FILE = "notify.md"
 
 DRIVERS = ("http_post", "argv")
 STATES = ("live", "suspended")
-ALLOWED_KEYS = frozenset({"name", "driver", "params", "priority", "state", "note"})
+ALLOWED_KEYS = frozenset({"name", "driver", "params", "priority", "state", "note", "changed_by"})
 
 MESSAGE_TOKEN = "{message}"
 HTTP_TIMEOUT = 30
@@ -123,6 +123,11 @@ def _validate_entry(index, entry, seen):
     if "note" in entry and not isinstance(entry["note"], str):
         _fail("channel %s: note must be a string" % name)
 
+    if "changed_by" in entry:
+        changed_by = entry["changed_by"]
+        if not isinstance(changed_by, str) or not changed_by.strip():
+            _fail("channel %s: changed_by must be a nonempty string" % name)
+
 
 def load_config(fw_root) -> dict:
     """The validated top-level object of ``<fw_root>/user/channels.json``."""
@@ -153,9 +158,10 @@ def write_config(fw_root, config, changed=None, expected_text=None) -> None:
     """Write the config back, preserving every byte outside the changed entry.
 
     The file is indent-2 JSON with one trailing newline. When ``changed`` names
-    one entry, only that entry's ``state`` and ``note`` values are rewritten in
-    place; any other byte stays as it was. The canonical indent-2 dump is the
-    fallback whenever the in-place edit does not round-trip exactly.
+    one entry, only that entry's ``state``, ``note`` and ``changed_by`` values
+    are rewritten in place; any other byte stays as it was. The canonical
+    indent-2 dump is the fallback whenever the in-place edit does not
+    round-trip exactly.
 
     When ``expected_text`` is given, the re-read config must still match it;
     a difference means another writer won the race and the write is refused
@@ -198,6 +204,11 @@ def _rewrite_entry(text, config, changed):
             block = _replace_last(block, "note", json.dumps(entry["note"]))
         else:
             block = _insert_field(block, "note", json.dumps(entry["note"]))
+    if "changed_by" in entry:
+        if re.search(r'"changed_by"\s*:', block):
+            block = _replace_last(block, "changed_by", json.dumps(entry["changed_by"]))
+        else:
+            block = _insert_field(block, "changed_by", json.dumps(entry["changed_by"]))
     rendered = text[:start] + block + text[stop:]
     try:
         if json.loads(rendered) != config:

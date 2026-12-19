@@ -26,6 +26,7 @@ REAL_TEMPLATE = REAL_FW / ".task_template"
 
 ENGINE_FILES = (
     "agentics.py",
+    "agentics_directors.py",
     "create_task.py",
     "update_status.py",
     "update_task.py",
@@ -61,6 +62,8 @@ TEMPLATE_TASK = (
     "References to variables like X and Y automatically imply that these are "
     "to be exposed properties for developer tweaking.\n"
     "When programming, portability and DRY are a priority.\n"
+    "\n"
+    "## Director Sign-off\n"
 )
 
 OLD_SHAPE_TASK = (
@@ -519,6 +522,13 @@ class SectionTests(FixtureCase):
         task = self.make_task()
         self.assertEqual(agentics.section_body(task, "description"), "")
         self.assertEqual(agentics.section_body(task, "history"), "")
+        self.assertEqual(agentics.section_body(task, "sign-off"), "")
+
+    def test_template_carries_empty_sign_off_heading(self):
+        task = self.make_task()
+        text = (task / "task.md").read_text(encoding="utf-8")
+        self.assertEqual(1, text.count("## Director Sign-off"))
+        self.assertTrue(text.rstrip().endswith("## Director Sign-off"))
 
     def test_missing_section_returns_none(self):
         task = self.make_task(task_md="## Task\n\nOnly a task.\n")
@@ -812,6 +822,16 @@ class UpdateTaskTests(FixtureCase):
         self.assertEqual(proc.returncode, 2)
         self.assertIn("--role", proc.stderr)
 
+    def test_sign_off_not_appendable_by_update_task(self):
+        task = self.make_task()
+        before = (task / "task.md").read_bytes()
+        proc = self.run_cli(
+            "update_task.py", "Test Task", "sign-off", "forged", "--role", "worker"
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("not appendable", proc.stderr)
+        self.assertEqual((task / "task.md").read_bytes(), before)
+
     def test_work_review_refused(self):
         self.make_task()
         proc = self.run_cli(
@@ -897,6 +917,12 @@ class UpdateTaskTests(FixtureCase):
 
 
 class ArchiveTaskTests(FixtureCase):
+    def write_directors(self, default="PRIMARY", names=("PRIMARY",)):
+        path = self.fw / "user" / "directors.json"
+        path.write_bytes(
+            (json.dumps({"default": default, "directors": list(names)}, indent=2) + "\n").encode("utf-8")
+        )
+
     def test_requires_director(self):
         self.make_task()
         proc = self.run_cli("archive_task.py", "Test Task", "--role", "worker")
@@ -904,10 +930,13 @@ class ArchiveTaskTests(FixtureCase):
         self.assertIn("director", proc.stderr)
 
     def test_requires_final_status(self):
-        self.make_task()
+        task = self.make_task()
+        before = (task / "task.md").read_bytes()
         proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("DONE?", proc.stderr)
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertNotIn(" - Sign-off: ", (task / "task.md").read_text(encoding="utf-8"))
 
     def test_archives_done_task(self):
         task = self.make_task()
@@ -916,6 +945,13 @@ class ArchiveTaskTests(FixtureCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(task.exists())
         self.assertTrue((self.fw / "archive" / "tasks" / "Test Task").is_dir())
+        self.assertIn("archived Test Task ->", proc.stdout)
+        self.assertRegex(proc.stdout, r"signed off: PRIMARY \(\d{4}-\d{2}-\d{2} \d{2}:\d{2}\)")
+        archived = self.fw / "archive" / "tasks" / "Test Task" / "task.md"
+        body = archived.read_text(encoding="utf-8")
+        self.assertRegex(
+            body, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} - Sign-off: PRIMARY"
+        )
 
     def test_archives_failed_task(self):
         task = self.make_task()
@@ -927,11 +963,60 @@ class ArchiveTaskTests(FixtureCase):
     def test_destination_exists_refused(self):
         task = self.make_task()
         agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
         destination = self.fw / "archive" / "tasks" / "Test Task"
         destination.mkdir(parents=True)
         proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("already exists", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+
+    def test_director_flag_stamps_canonical_spelling(self):
+        self.write_directors("PRIMARY", ("PRIMARY", "Alice"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        proc = self.run_cli(
+            "archive_task.py", "Test Task", "--role", "director", "--director", "alice"
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("signed off: Alice (", proc.stdout)
+        body = (self.fw / "archive" / "tasks" / "Test Task" / "task.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(body, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} - Sign-off: Alice")
+        self.assertNotIn("Sign-off: alice", body)
+
+    def test_unknown_director_refused_without_stamp_or_move(self):
+        self.write_directors("PRIMARY", ("PRIMARY", "Alice"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        proc = self.run_cli(
+            "archive_task.py", "Test Task", "--role", "director", "--director", "Ghost"
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unknown director: Ghost", proc.stderr)
+        self.assertIn("PRIMARY", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+    def test_old_task_without_heading_gets_sign_off_at_end(self):
+        task = self.make_task(task_md=OLD_SHAPE_TASK)
+        agentics.write_header_field(task, "DONE", "YES!")
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        archived = self.fw / "archive" / "tasks" / "Test Task"
+        body = (archived / "task.md").read_text(encoding="utf-8")
+        self.assertEqual(1, body.count("## Director Sign-off"))
+        self.assertLess(body.index("## Post-Task Follow Ups"), body.index("## Director Sign-off"))
+        self.assertTrue(body.rstrip().endswith("Sign-off: PRIMARY"))
+        sign_off_body = agentics.section_body(archived, "sign-off") or ""
+        self.assertRegex(
+            sign_off_body,
+            r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} - Sign-off: PRIMARY$",
+        )
 
 
 class GitTests(unittest.TestCase):
@@ -1122,7 +1207,7 @@ class ModsTests(FixtureCase):
 class HelpTests(unittest.TestCase):
     def test_each_command_answers_help(self):
         for script in ENGINE_FILES:
-            if script == "agentics.py":
+            if script in ("agentics.py", "agentics_directors.py"):
                 continue
             with self.subTest(script=script):
                 proc = subprocess.run(

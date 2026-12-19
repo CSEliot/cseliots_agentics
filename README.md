@@ -21,9 +21,10 @@ roles relay to you, and sign off on closures.
   `engine/harness/` with one mechanics file per harness. Treat it as
   frozen. Do not edit it in production.
 - `user/` holds your data: `harness.json` names your harness,
-  `tiers.json` holds your model tiers, `channels.json` holds your
-  notify channels, `mods/` holds drop-in tools surfaced by
-  `engine/mods.py`.
+  `tiers.json` holds your model tiers, `directors.json` holds the
+  director names and the default name used when none is given
+  (`PRIMARY` when unset), `channels.json` holds your notify channels,
+  `mods/` holds drop-in tools surfaced by `engine/mods.py`.
 - `.task_template/` is the template every new task copies. Do not edit
   it; `create_task.py` copies it for you.
 - `tasks/` holds live task folders, one per open task.
@@ -66,12 +67,14 @@ subagents; the make-harness guide walks an AI through writing one.
 
 Project-scoped: `py -3 install/setup.py`. The wizard asks which
 harness you run, which model runs your orchestrator session, and
-which models run your large and small tasks. It writes
-`user/harness.json` and `user/tiers.json` inside the project with
-your answers. If the declared harness has no mechanics file, the
-wizard warns; the engine refuses until you add one (see Pre-built
-harnesses). On Hermes the wizard also sets one profile setting; that
-is described in Hermes below.
+which models run your large and small tasks; it also asks for your
+director names (the default director name and optional additional
+names). It writes `user/harness.json`, `user/tiers.json` and
+`user/directors.json` inside the project with your answers. If the
+declared harness has no mechanics file, the wizard warns; the engine
+refuses until you add one (see Pre-built harnesses). On Hermes the
+wizard also sets one profile setting; that is described in Hermes
+below.
 
 ## Hermes
 
@@ -119,7 +122,10 @@ Hermes checkout predates the delegation-plugin seam
 ## Where a session starts
 
 An AI session begins at `engine/roles/roles.md`, the role router. The
-full command surface is `engine/README.md`.
+full command surface is `engine/README.md`. The Director's sign-off
+(archiving a task) records the date/time and the director's name in
+the task's Director Sign-off section, defaulting to the default
+director name (`PRIMARY` when none is given).
 
 One naming note: this checkout lives at `cseliots-agentics/`;
 fresh installs use `cseliots_agentics/`.
