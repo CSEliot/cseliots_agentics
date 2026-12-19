@@ -76,10 +76,13 @@ is described in Hermes below.
 ## Hermes
 
 Profile-scoped: the wizard's orchestrator answer becomes
-`delegation.model` in the Hermes profile the wizard runs in (it runs
-`hermes config set delegation.model <your answer>` after showing you
-the command; the wizard takes no profile option). That setting
-applies to sessions started in that profile.
+`delegation.model` in whichever Hermes profile the `hermes` CLI
+resolves for that command. It runs `hermes config set delegation.model
+<your answer>` with no profile selector (the wizard takes no
+`--profile` option; by default that is the CLI's active/default
+profile) after showing you the command. To set another profile, run
+`hermes --profile NAME config set delegation.model <model>` yourself.
+That setting applies to sessions started in that profile.
 
 `py -3 install/hermes.py --profile NAME` installs two things and
 prints every action before doing it. The profile selects which Hermes
