@@ -217,10 +217,14 @@ never treated as notes and ending the note before them; notes under
 `## Notes FROM Director` are never archived, while the notes beneath
 other Notes sections are ordinary notes. A missing
 `session-latest.md` is no notes: the sweep reports `session notes: none` and
-exits 0, moving nothing. The sweep also runs automatically on every
-Orchestrator-role `update_status.py` and `update_task.py` call: when stale notes
-move, the command prints `session-latest.md updated: archived N stale note(s): <names>`
-and reports nothing when none move.
+exits 0, moving nothing. The sweep also runs automatically after every
+successful Orchestrator-role `update_status.py` and `update_task.py` write (a
+refused transition, unknown task, or invalid role exits before the sweep): when
+stale notes move, the command prints
+`session-latest.md updated: archived N stale note(s): <names>` and reports
+nothing when none move. A sweep error prints
+`session-latest.md sweep failed: <reason>` on stderr and does not fail the
+command.
 
 ```
 python engine/stale_notes.py [--execute]
@@ -228,14 +232,16 @@ python engine/stale_notes.py [--execute]
 
 #### Optional: scheduled sweeping
 
-Manual invocation is always available: the engine sweeps automatically on
-Orchestrator-role `update_status.py`/`update_task.py` calls, and an operator may run
-`stale_notes.py --execute` by hand at any time. Automatic session-scoped sweeping — firing only while a session of this
-project is running, in any harness — is a planned future capability, not
-prescribed here.
+Manual invocation is always available: the engine sweeps automatically after
+every successful Orchestrator-role `update_status.py`/`update_task.py` write,
+and an operator may run `stale_notes.py --execute` by hand at any time. That
+automatic sweep is call-triggered: it runs only when one of those commands
+writes. A session-lifecycle background scheduler — sweeping on a timer while a
+session of this project is running, without any tool call, in any harness —
+remains unimplemented, not prescribed here.
 
-A host that wants always-on sweeping registers the same command with its OS
-scheduler instead. Windows Task Scheduler (`<framework-root>` is this
+For always-on sweeping, a host registers the same command with its OS scheduler
+instead. Windows Task Scheduler (`<framework-root>` is this
 framework's root):
 
 ```

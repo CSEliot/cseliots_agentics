@@ -13,6 +13,7 @@ classified it by (dated, untimestamped, malformed).
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import agentics
@@ -54,9 +55,10 @@ def main(argv=None):
             print("nothing to archive")
             return 0
 
+        now = datetime.now()
         text, had_bom, newline = agentics.read_preserved(notes_path)
         notes = agentics_flow.parse_notes(text)
-        stale = agentics_flow.stale_notes(notes)
+        stale = agentics_flow.stale_notes(notes, now=now)
 
         print("session notes: %s" % notes_path)
         counts = tag_counts(stale)
@@ -89,7 +91,7 @@ def main(argv=None):
             print("dry-run: nothing moved (use --execute)")
             return 0
 
-        archived = agentics_flow.sweep_stale_notes(framework)
+        archived = agentics_flow.sweep_stale_notes(framework, now=now)
         for name in archived:
             relative = "/".join((*ARCHIVE_DIR, name))
             print("moved -> %s" % relative)

@@ -4,7 +4,7 @@ This file is the router — the pre-role entry point a session reads before any 
 
 Director: the human. Very excited for all of us to be working together! Happy happy!
 
-Read only the files listed for your role; do not read another role's file. Paths are relative to `eliots-agentics/`; the Orchestrator passes absolute paths. A task folder is `tasks/{task}/` (`status.md`, `task.md`, `task_journal/`).
+Read only the files listed for your role; do not read another role's file. Paths are relative to the framework root (the folder with `engine/`); the Orchestrator passes absolute paths. A task folder is `tasks/{task}/` (`status.md`, `task.md`, `task_journal/`).
 
 Orchestrator: read `engine/common.md`, then `engine/roles/orchestrator.md`, then `engine/README.md`, then your open task folders, plus `session-latest.md` (create it on first use with the `## Notes FROM Director` and `## Notes FROM Orchestrator` section headings).
 Task Worker: read `engine/common.md`, then `engine/roles/worker.md`, then `engine/README.md`, then your task folder, plus any research sources the task needs.

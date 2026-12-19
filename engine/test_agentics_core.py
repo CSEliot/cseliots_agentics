@@ -1061,6 +1061,11 @@ class ModsTests(FixtureCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("ERROR", result.stderr)
 
+    def test_legacy_master_role_argument_is_refused(self):
+        result = self.run_cli("mods.py", "--role", "master")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("ERROR", result.stderr)
+
     def test_unknown_key_is_refused(self):
         data = mod_document("demo")
         data["extra"] = "x"

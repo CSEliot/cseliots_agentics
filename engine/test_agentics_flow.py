@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import io
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1195,6 +1196,39 @@ class StaleNoteGrammarTests(FlowCase):
         self.assertEqual("%s-no-dash-title.md" % expected, archived[0].name)
         self.assertIn("malformed body", archived[0].read_text(encoding="utf-8"))
 
+    def test_two_identical_stale_notes_get_distinct_archive_names(self):
+        text = "\n".join(
+            [
+                "# Session",
+                "",
+                "## 2020-01-01 09:00 - same title",
+                "first body",
+                "",
+                "## 2020-01-01 09:00 - same title",
+                "second body",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        directory = self.fw / "archive" / "sessions"
+        names = sorted(path.name for path in directory.glob("*.md"))
+        self.assertEqual(["20200101-0900-same-title-2.md", "20200101-0900-same-title.md"], names)
+        self.assertIn("first body", (directory / "20200101-0900-same-title.md").read_text(encoding="utf-8"))
+        self.assertIn("second body", (directory / "20200101-0900-same-title-2.md").read_text(encoding="utf-8"))
+
+    def test_pre_existing_archive_name_bumps_to_suffix_two(self):
+        directory = self.fw / "archive" / "sessions"
+        directory.mkdir(parents=True)
+        (directory / "20200101-0900-same-title.md").write_text("earlier\n", encoding="utf-8")
+        text = "\n".join(["# Session", "", "## 2020-01-01 09:00 - same title", "new body", ""])
+        self.write(self.fw / "session-latest.md", text)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("earlier\n", (directory / "20200101-0900-same-title.md").read_text(encoding="utf-8"))
+        self.assertIn("new body", (directory / "20200101-0900-same-title-2.md").read_text(encoding="utf-8"))
+
     def test_impossible_date_note_is_malformed_and_archives_untimestamped(self):
         text = "\n".join(
             [
@@ -1384,6 +1418,40 @@ class StaleNoteStructuralHeadingTests(FlowCase):
         self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
         self.assertFalse((self.fw / "archive" / "sessions").exists())
 
+    def test_legacy_task_master_heading_is_structural_and_ends_director_block(self):
+        text = "\n".join(
+            [
+                "# Agent notes",
+                "",
+                "## Notes FROM Director",
+                "## 2020-01-01 09:00 - standing order",
+                "hold the line",
+                "",
+                "## Notes FROM Task Master",
+                "## 2020-01-01 09:00 - old note",
+                "old body",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text)
+        dry = self.run_cli("stale_notes.py")
+        self.assertEqual(0, dry.returncode, dry.stderr)
+        self.assertIn("notes found: 2, stale: 1", dry.stdout)
+        self.assertIn("2020-01-01 09:00  old note", dry.stdout)
+        self.assertNotIn("standing order", dry.stdout)
+        self.assertNotIn("Task Master", dry.stdout)
+        result = self.run_cli("stale_notes.py", "--execute")
+        self.assertEqual(0, result.returncode, result.stderr)
+        archived = sorted((self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(1, len(archived))
+        self.assertEqual("20200101-0900-old-note.md", archived[0].name)
+        remaining = (self.fw / "session-latest.md").read_text(encoding="utf-8")
+        self.assertIn("## Notes FROM Director", remaining)
+        self.assertIn("## 2020-01-01 09:00 - standing order", remaining)
+        self.assertIn("hold the line", remaining)
+        self.assertIn("## Notes FROM Task Master", remaining)
+        self.assertNotIn("## 2020-01-01 09:00 - old note", remaining)
+
 
 # ---------------------------------------------------------------------------
 # automatic stale-note sweep on Orchestrator-role writes
@@ -1535,6 +1603,205 @@ class AutoSweepTests(FlowCase):
         self.assertNotIn("session-latest.md", result.stdout)
         self.assertEqual(1, len(result.stdout.splitlines()))
         self.assertFalse((self.fw / "session-latest.md").exists())
+
+    def test_orchestrator_qa_append_sweeps_and_reports(self):
+        self.make_task()
+        text, old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "qa",
+            "Answered: yes",
+            "--role",
+            "orchestrator",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        stem = datetime.strptime(old, "%Y-%m-%d %H:%M").strftime("%Y%m%d-%H%M")
+        names = ["%s-old-note-one.md" % stem, "untimestamped-loose-observation.md"]
+        archived = sorted(path.name for path in (self.fw / "archive" / "sessions").glob("*.md"))
+        self.assertEqual(sorted(names), archived)
+        report = "session-latest.md updated: archived 2 stale note(s): %s" % ", ".join(names)
+        self.assertIn(report, result.stdout.splitlines())
+
+    def test_orchestrator_sweep_preserves_crlf_bom_bytes(self):
+        self.make_task()
+        now = datetime.now()
+        old = (now - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M")
+        fresh = (now - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M")
+        text = "\n".join(
+            [
+                "# Session",
+                "",
+                "## %s - old note" % old,
+                "old body",
+                "",
+                "## %s - fresh note" % fresh,
+                "fresh body",
+                "",
+            ]
+        )
+        self.write(self.fw / "session-latest.md", text, newline="\r\n", bom=True)
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "orchestrator",
+            "--journal",
+            "dispatch",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        expected = "\n".join(["# Session", "", "## %s - fresh note" % fresh, "fresh body", ""])
+        expected_bytes = agentics.BOM_UTF8 + expected.replace("\n", "\r\n").encode("utf-8")
+        self.assertEqual(expected_bytes, (self.fw / "session-latest.md").read_bytes())
+
+    def test_critic_journal_call_leaves_notes_untouched(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "critic",
+            "--journal",
+            "critic-note",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_record_review_call_leaves_notes_untouched(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli("record_review.py", "demo task", "changes-required")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_worker_journal_call_leaves_notes_untouched(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "worker",
+            "--journal",
+            "worker-note",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_unroled_journal_call_leaves_notes_untouched(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--journal",
+            "worker-note",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("session-latest.md", result.stdout)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_invalid_role_on_update_task_refuses_before_sweep(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "qa",
+            "Answered: x",
+            "--role",
+            "master",
+        )
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_invalid_role_on_update_status_refuses_before_sweep(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+        before = (self.fw / "session-latest.md").read_bytes()
+        result = self.run_cli(
+            "update_status.py",
+            "demo task",
+            "WORKER:",
+            "sa-2",
+            "--role",
+            "master",
+        )
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertEqual(before, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_non_utf8_notes_warn_on_stderr_and_primary_exits_zero(self):
+        self.make_task()
+        raw = b"# Session\n\xff\xfe\n"
+        (self.fw / "session-latest.md").write_bytes(raw)
+        result = self.run_cli(
+            "update_task.py",
+            "demo task",
+            "notes",
+            "entry",
+            "--role",
+            "orchestrator",
+            "--journal",
+            "dispatch",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("session-latest.md sweep failed:", result.stderr)
+        self.assertNotIn("session-latest.md updated", result.stdout)
+        self.assertEqual(raw, (self.fw / "session-latest.md").read_bytes())
+        self.assertFalse((self.fw / "archive" / "sessions").exists())
+
+    def test_report_stdout_failure_warns_and_does_not_escape(self):
+        self.make_task()
+        text, _old, _fresh = self.notes_text(datetime.now())
+        self.write(self.fw / "session-latest.md", text)
+
+        class BrokenStdout:
+            def write(self, _text):
+                raise BrokenPipeError("broken pipe")
+
+            def flush(self):
+                raise BrokenPipeError("broken pipe")
+
+        original_out, original_err = sys.stdout, sys.stderr
+        errors = io.StringIO()
+        sys.stdout, sys.stderr = BrokenStdout(), errors
+        try:
+            archived = agentics_flow.auto_sweep_session_notes(self.fw, "orchestrator")
+        finally:
+            sys.stdout, sys.stderr = original_out, original_err
+        self.assertEqual(2, len(archived))
+        self.assertIn("session-latest.md sweep failed:", errors.getvalue())
+        self.assertEqual(2, len(list((self.fw / "archive" / "sessions").glob("*.md"))))
 
 
 # ---------------------------------------------------------------------------

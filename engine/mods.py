@@ -23,7 +23,8 @@ MODS_DIR = ("user", "mods")
 MOD_FILE = "mod.json"
 MOD_KEYS = ("name", "target roles", "Description")
 ENTRY_KEYS = ("name", "when to use")
-TARGET_ROLES = ("orchestrator", "worker", "critic", "closer")
+# Derived from the engine's role list; the orchestrator is listed first.
+TARGET_ROLES = tuple(sorted(agentics.ROLES, key=lambda role: role != "orchestrator"))
 
 Mod = namedtuple("Mod", "name description targets")
 

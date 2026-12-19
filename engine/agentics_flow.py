@@ -16,6 +16,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -903,45 +904,125 @@ def remove_notes(text, notes):
     return "".join(out)
 
 
-def archive_target(framework, note):
-    """Collision-counted archive path for one stale note under archive/sessions/."""
+SWEEP_ATTEMPTS = 3
+
+
+def archive_target(framework, note, newline="\n"):
+    """Exclusively create the archive file for one stale note under archive/sessions/.
+
+    The candidate is opened with mode 'x', so two writers can never claim the
+    same name: a FileExistsError bumps the -2/-3 suffix. Returns the path.
+    """
     directory = Path(framework)
     for part in ARCHIVE_DIR:
         directory = directory / part
     directory.mkdir(parents=True, exist_ok=True)
     name = archive_name(note)
+    content = note.render()
+    if not content.endswith("\n"):
+        content += newline
+    data = content.encode("utf-8")
     candidate = directory / name
     counter = 2
-    while candidate.exists():
-        candidate = directory / ("%s-%d.md" % (name[:-3], counter))
-        counter += 1
-    return candidate
+    while True:
+        try:
+            handle = open(candidate, "xb")
+        except FileExistsError:
+            candidate = directory / ("%s-%d.md" % (name[:-3], counter))
+            counter += 1
+            continue
+        with handle:
+            handle.write(data)
+        return candidate
+
+
+def _decode_preserved(data, path):
+    """(text, had_bom, newline) from raw file bytes; mirrors agentics.read_preserved."""
+    had_bom = data.startswith(agentics.BOM_UTF8)
+    if had_bom:
+        data = data[len(agentics.BOM_UTF8):]
+    newline = "\r\n" if b"\r\n" in data else "\n"
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise agentics.TaskError("file is not valid UTF-8: %s" % path) from exc
+    return text, had_bom, newline
+
+
+def _preserved_bytes(text, had_bom, newline):
+    """Encoded bytes with the recorded BOM state and newline style."""
+    body = agentics.normalize_text(text)
+    if newline != "\n":
+        body = body.replace("\n", newline)
+    data = body.encode("utf-8")
+    if had_bom:
+        data = agentics.BOM_UTF8 + data
+    return data
+
+
+def _atomic_replace(path, data):
+    """Write data to a sibling temp file and move it over path with os.replace."""
+    handle = tempfile.NamedTemporaryFile(
+        dir=str(path.parent), prefix=".%s-" % NOTES_FILE, suffix=".tmp", delete=False
+    )
+    temp_name = handle.name
+    try:
+        with handle:
+            handle.write(data)
+        os.replace(temp_name, path)
+        temp_name = None
+    finally:
+        if temp_name is not None:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+
+
+def _discard_archives(targets):
+    """Remove archive files this sweep created exclusively after losing a race."""
+    for target in targets:
+        try:
+            target.unlink()
+        except OSError:
+            pass
 
 
 def sweep_stale_notes(framework, now=None):
     """Move every stale note out of session-latest.md into archive/sessions/.
 
     Returns the archived file names in file order. A missing session-latest.md
-    archives nothing. The remaining file content stays byte-exact.
+    archives nothing. The remaining file content stays byte-exact. Before the
+    atomic replace the live file is re-read; if it changed since the snapshot
+    the sweep computed from, the archives it wrote are discarded and the sweep
+    retries from a fresh read (bounded); when it never stays still, nothing is
+    moved and nothing is reported.
     """
     notes_path = Path(framework) / NOTES_FILE
-    if not notes_path.is_file():
-        return []
-    text, had_bom, newline = agentics.read_preserved(notes_path)
-    notes = parse_notes(text)
-    stale = stale_notes(notes, now=now)
-    if not stale:
-        return []
-    archived = []
-    for note in stale:
-        target = archive_target(framework, note)
-        content = note.render()
-        if not content.endswith("\n"):
-            content += newline
-        target.write_text(content, encoding="utf-8", newline="")
-        archived.append(target.name)
-    agentics.write_preserved(notes_path, remove_notes(text, stale), had_bom, newline)
-    return archived
+    for _attempt in range(SWEEP_ATTEMPTS):
+        if not notes_path.is_file():
+            return []
+        try:
+            snapshot = notes_path.read_bytes()
+        except FileNotFoundError:
+            return []
+        text, had_bom, newline = _decode_preserved(snapshot, notes_path)
+        notes = parse_notes(text)
+        stale = stale_notes(notes, now=now)
+        if not stale:
+            return []
+        replacement = _preserved_bytes(remove_notes(text, stale), had_bom, newline)
+        targets = [archive_target(framework, note, newline) for note in stale]
+        try:
+            current = notes_path.read_bytes()
+        except FileNotFoundError:
+            current = None
+        if current != snapshot:
+            _discard_archives(targets)
+            continue
+        _atomic_replace(notes_path, replacement)
+        return [target.name for target in targets]
+    return []
 
 
 def auto_sweep_session_notes(framework, role):
@@ -959,8 +1040,11 @@ def auto_sweep_session_notes(framework, role):
         print("%s sweep failed: %s" % (NOTES_FILE, exc), file=sys.stderr)
         return []
     if archived:
-        print(
-            "%s updated: archived %d stale note(s): %s"
-            % (NOTES_FILE, len(archived), ", ".join(archived))
-        )
+        try:
+            print(
+                "%s updated: archived %d stale note(s): %s"
+                % (NOTES_FILE, len(archived), ", ".join(archived))
+            )
+        except Exception as exc:
+            print("%s sweep failed: %s" % (NOTES_FILE, exc), file=sys.stderr)
     return archived
