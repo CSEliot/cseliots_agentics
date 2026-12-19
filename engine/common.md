@@ -25,8 +25,10 @@ Role instruction behaviour files are NOT to be modified, and neither is the engi
 | moving hour-old session notes into `archive/sessions/` (automatic after every successful Orchestrator-role `update_status.py`/`update_task.py` write, with a sweep error printing `session-latest.md sweep failed: <reason>` on stderr and not failing the command; `stale_notes.py [--execute]` for manual runs) | `stale_notes.py [--execute]` |
 | relaying a missed clarify once, a sign-off report, or a voluntary ping through the live channel(s) | `notify.py TASK MESSAGE --kind clarify\|report\|ping [--all] [--dry-run]` |
 | changing a channel's live/suspended state (Director only); records `changed_by` as `<director> YYYY-MM-DD HH:MM` | `set_channel.py NAME live\|suspended --role director [--note TEXT] [--director NAME]` |
-| moving a finished task into `archive/tasks/` and stamping `## Director Sign-off` with `YYYY-MM-DD HH:MM - Sign-off: <name>` | `archive_task.py TASK --role director [--director NAME]` |
-| listing, adding, removing, renaming, or changing the default director name (mutations Director only) | `directors.py list\|add\|remove\|rename\|default [--role director]` |
+| moving a finished task into `archive/tasks/` and stamping `## Director Sign-off` with `YYYY-MM-DD HH:MM - Sign-off: <name>` | `archive_task.py TASK_NAME --role director [--director NAME]` |
+| listing, adding, removing, renaming, or changing the default director name (mutations Director only) | `directors.py list` (no role), `directors.py add NAME --role director`, `directors.py remove NAME --role director`, `directors.py rename OLD NEW --role director`, `directors.py default NAME --role director` |
+
+Director-owned commands resolve the director name as `--director NAME`, else the `AGENTICS_DIRECTOR` environment variable when set to a nonempty value (it must name a known director), else the default director in `user/directors.json`; names are managed with `directors.py` and validated by `agentics_directors.py`.
 
 Who owns which field: the worker sets `STARTED?`, `CLARIFIED?`, and `HISTORY?` to `YES!` once, and the worker or a Closer resets `REVIEWED?` to `NO!` after changing reviewed files or adding new ones; the Orchestrator claims a review with `REVIEWED? IN-PROCESS!` and owns `WORKER:` and `OTHER:`; the critic's review sets `REVIEWED? YES!` and, on `no further changes`, `DONE? YES!`; only a Closer's `cannot be done` sets `DONE? FAILED!`. A script refusal is the protocol talking, not a bug to work around.
 

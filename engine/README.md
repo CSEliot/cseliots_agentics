@@ -142,6 +142,7 @@ python engine/update_task.py TASK_NAME SECTION TEXT [--role ROLE] [--journal NAM
 | `reply` | latest `Verdict:` entry in `### Work Review` | worker |
 | `work-review` | refused: use `record_review.py` | none |
 | `closure-review` | refused: use `record_closure.py` | none |
+| `sign-off` | refused: written only by `archive_task.py` | none |
 
 `description`, `history`, `qa` and `reply` require `--role`; `reply` entries get
 a `YYYY-MM-DD HH:MM - ` prefix. A missing section is created at its template
@@ -266,11 +267,12 @@ the task's `task_journal/notify.md`.
 
 `user/channels.json` is the only channel state. Every entry
 carries a `name`, a `driver` (`argv` or `http_post`), a `params` object, an
-integer `priority`, a `state` of `live` or `suspended`, and an optional `note`;
-nothing else is allowed, and a file that fails validation is a refusal, never a
-fallback. Live entries are used in priority ascending order, ties in config
-order: the plain call targets the first live entry, `--all` targets every live
-entry.
+integer `priority`, a `state` of `live` or `suspended`, an optional `note`, and
+an optional `changed_by` written by `set_channel.py` as
+`"<NAME> YYYY-MM-DD HH:MM"`; nothing else is allowed, and a file that fails
+validation is a refusal, never a fallback. Live entries are used in priority
+ascending order, ties in config order: the plain call targets the first live
+entry, `--all` targets every live entry.
 
 `--kind` is required: `clarify` for a question whose answer missed, `report`
 for a sign-off or status report, `ping` for a voluntary status note. A
@@ -293,13 +295,16 @@ python engine/notify.py TASK "ready for Director sign-off: one-line summary" --k
 ### set_channel.py NAME live|suspended --role director [--note TEXT] [--director NAME]
 
 Flips one channel's `state` in `user/channels.json`. Channel state is
-Director-owned: `--role` is required and any value other than `director` is
-refused. `--note` replaces that channel's note; every other field and entry is
-rewritten unchanged. On every successful change the entry's optional
+Director-owned: `--role` is required and any value other than `director`
+(trimmed, case-insensitive) is refused. `--note` replaces that channel's note;
+every other field and every other entry is left as it was; the changed entry
+gains or updates `changed_by`. On every successful change the entry's optional
 `changed_by` key is set to `"<NAME> YYYY-MM-DD HH:MM"`, where `<NAME>` is the
-canonical stored spelling resolved from `--director` (the default director when
-`--director` is omitted or empty; an unknown name is refused). The output keeps
-the `channel <name>: <old> -> <new>` line and adds `director: <NAME>`.
+canonical stored spelling resolved from `--director`, else the
+`AGENTICS_DIRECTOR` environment variable when set to a nonempty value (it must
+name a known director), else the default director; an unknown name is refused.
+The output keeps the `channel <name>: <old> -> <new>` line and adds
+`director: <NAME>`.
 
 ```
 python engine/set_channel.py ntfy suspended --role director --note "403 on every POST"
@@ -310,12 +315,18 @@ python engine/set_channel.py ntfy live --role director --director Alice
 
 Signs the task off under `## Director Sign-off` in `task.md` with one dated
 entry `YYYY-MM-DD HH:MM - Sign-off: <NAME>`, then moves `tasks/TASK_NAME` to
-`archive/tasks/TASK_NAME`. Requires `--role director`, `DONE?` equal to `YES!`
-or `FAILED!`, and an absent destination; every refusal happens before any stamp
-is written. `<NAME>` is resolved from `--director` case-insensitively to its
-stored spelling (the default director when omitted or empty; an unknown name is
-refused). A task whose `task.md` has no `## Director Sign-off` heading gets the
-heading appended at the end of the file with the entry beneath it. Prints
+`archive/tasks/TASK_NAME`. Requires `--role director` (trimmed,
+case-insensitive), `DONE?` equal to `YES!` or `FAILED!`, and an absent
+destination. `<NAME>` is resolved from `--director` case-insensitively to its
+stored spelling, else the `AGENTICS_DIRECTOR` environment variable when set to
+a nonempty value (it must name a known director), else the default director;
+an unknown name is refused. Every refusal happens before any write: a
+pre-existing sign-off entry and an ambiguous `Director Sign-off` heading
+(more than one such heading, or one that is not an H2) refuse without touching
+the task. A task whose `task.md` has no `## Director Sign-off` heading gets the
+heading appended at the end of the file with the entry beneath it. A move
+failure restores `task.md` byte for byte (the sign-off stamp is rolled back),
+leaves the task live in `tasks/`, and exits 2. Prints
 `archived <task> -> <destination>` and `signed off: <NAME> (YYYY-MM-DD HH:MM)`.
 
 ```
@@ -333,18 +344,23 @@ names case-insensitively, a default that is not a member, an invalid name) is a
 refusal `ERROR: cannot read directors.json: <detail>` (exit 2), never a
 fallback.
 
-Director names are trimmed, non-empty, contain no newlines or control
-characters, and are at most 64 characters. Names are stored as typed;
-uniqueness and lookup are case-insensitive, and lookups return the stored
-spelling. The default director is the one used when a command takes no
-`--director`.
+Director names are trimmed, non-empty, contain no control, format,
+line-separator, or paragraph-separator characters (Unicode categories `Cc`,
+`Cf`, `Zl`, `Zp`), do not start with `-`, and are at most 64 characters. Names
+are stored as typed; uniqueness and lookup are case-insensitive, and lookups
+return the stored spelling. An existing path that is not a regular file, a JSON
+object with duplicate keys, and malformed JSON are all loud refusals, never a
+silent fallback. The default director is the one used when a command takes no
+`--director` and no `AGENTICS_DIRECTOR`; `--director` wins, then
+`AGENTICS_DIRECTOR` (which must name a known director), then the registry
+default.
 
 | verb | behavior |
 | --- | --- |
 | `list` | prints `directors: NAME (default), NAME2, ...` in stored order; needs no `--role` |
 | `add NAME` | adds a new name; refuses a case-insensitive duplicate (`director already exists: X`) |
 | `remove NAME` | removes a non-default name; refuses an unknown name and refuses the current default (`the default director cannot be removed; rename it or make another name the default first`) |
-| `rename OLD NEW` | renames a known director; refuses an unknown `OLD` or a `NEW` already used by another name; renaming the default moves the default to `NEW` (case-only rename allowed) |
+| `rename OLD NEW` | renames a known director; refuses an unknown `OLD`, an exact no-op (`no change: ...`), or a `NEW` already used by another name; renaming the default moves the default to `NEW` (case-only rename allowed) |
 | `default NAME` | makes a known director the default; refuses an unknown name or an unchanged default (`no change: default director is already X`) |
 
 Every mutation requires `--role director`; a missing or different role is a
@@ -410,5 +426,7 @@ keys above and `name` set to `<name>`, and put the tool plus its `README.md`
 
 `agentics.py` is the shared core: header parse/format, byte-preserving reads and
 writes, guarded field transitions (`validate_update`), section appends,
-`git_blob_hash`, and `is_git_repo`. Flow commands build on it; they do not
-re-implement any of it.
+`git_blob_hash`, and `is_git_repo`. `agentics_directors.py` is the shared
+director-registry and name-rule module: every consumer resolves director names,
+validates them, and checks the Director-owned role spelling through it. Flow
+commands build on them; they do not re-implement any of it.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""directors.py list|add|remove|rename|default [--role director]
+"""directors.py list | add NAME | remove NAME | rename OLD NEW | default NAME
 
 Manage the director names in user/directors.json. Mutations are Director-owned.
 """
@@ -17,46 +17,45 @@ DIRECTOR = "director"
 def build_parser():
     parser = agentics.ProtocolParser(
         prog="directors.py",
-        usage="%(prog)s list|add|remove|rename|default [--role director]",
+        usage=(
+            "%(prog)s list\n"
+            "       %(prog)s add NAME --role director\n"
+            "       %(prog)s remove NAME --role director\n"
+            "       %(prog)s rename OLD NEW --role director\n"
+            "       %(prog)s default NAME --role director"
+        ),
         description="List or manage the director names in user/directors.json.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("list", help="list the directors in stored order")
+    sub.add_parser("list", prog="directors.py list", help="list the directors in stored order")
 
-    add = sub.add_parser("add", help="add a director name")
+    add = sub.add_parser("add", prog="directors.py add", help="add a director name")
     add.add_argument("name", metavar="NAME")
     add.add_argument("--role", required=True, help="must be director")
 
-    remove = sub.add_parser("remove", help="remove a director name")
+    remove = sub.add_parser("remove", prog="directors.py remove", help="remove a director name")
     remove.add_argument("name", metavar="NAME")
     remove.add_argument("--role", required=True, help="must be director")
 
-    rename = sub.add_parser("rename", help="rename a director")
+    rename = sub.add_parser("rename", prog="directors.py rename", help="rename a director")
     rename.add_argument("old", metavar="OLD")
     rename.add_argument("new", metavar="NEW")
     rename.add_argument("--role", required=True, help="must be director")
 
-    default = sub.add_parser("default", help="make a director the default")
+    default = sub.add_parser("default", prog="directors.py default", help="make a director the default")
     default.add_argument("name", metavar="NAME")
     default.add_argument("--role", required=True, help="must be director")
     return parser
 
 
 def _require_director(args):
-    role = (args.role or "").strip().lower()
-    if role != DIRECTOR:
+    if agentics_directors.normalize_role(args.role) != DIRECTOR:
         raise agentics.TaskError("directors.py is Director-owned")
 
 
 def _find(names, given):
-    wanted = agentics_directors.validate_name(given).casefold()
-    for name in names:
-        if name.casefold() == wanted:
-            return name
-    raise agentics.TaskError(
-        "unknown director: %s; known directors: %s" % (given, ", ".join(names))
-    )
+    return agentics_directors.find_director(names, given)
 
 
 def run(argv=None, fw_root=None) -> int:
@@ -107,6 +106,8 @@ def run(argv=None, fw_root=None) -> int:
     if args.command == "rename":
         old = _find(names, args.old)
         new = agentics_directors.validate_name(args.new)
+        if new == old:
+            raise agentics.TaskError("no change: director is already %s" % old)
         for current in names:
             if current.casefold() != old.casefold() and current.casefold() == new.casefold():
                 raise agentics.TaskError("director already exists: %s" % current)

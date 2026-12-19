@@ -19,8 +19,10 @@ The prompts, in order: the harness name (default: the existing declaration, else
 `hermes config get delegation.model` answer when reachable), the large tier's
 model, provider, reasoning and use_when, the small tier's four, the default
 director name (default: the existing `user/directors.json` default, else PRIMARY)
-and optional additional director names until a blank answer, then the final yes.
-A harness file that does not exist under `engine/harness/` is a warning, not
+and additional director names until a blank answer (existing additional names are
+kept; entered names are added). The director-name rules and the registry document
+validation come from `engine/agentics_directors.py`, imported as the single source
+of truth. A harness file that does not exist under `engine/harness/` is a warning, not
 a refusal: the engine refuses every command until it exists, and the make-harness
 guide walks an AI through writing one.
 
@@ -31,7 +33,9 @@ is the review floor. Rows are `tier`, `use_when`, `model`, `provider`,
 `reasoning`, `state` (`live`) — exactly the six keys the tiers backend
 accepts, nothing else. directors.json is `{"default": "<name>", "directors":
 ["<name>", ...]}` with the default first and always a member, names unique
-case-insensitively. The only command it may run is
+case-insensitively (casefold). The wizard validates the whole existing registry
+with the engine's load rules, warns and replaces an unreadable or invalid one,
+and keeps existing additional names on a rerun unless new names are entered. The only command it may run is
 `hermes config set delegation.model <value>`, and only when the harness is
 `hermes`, an orchestrator model was answered, and the value differs from the
 current one; the read, the set and the read-back go through the same injected
@@ -69,9 +73,6 @@ TIERS_REL = Path("user") / "tiers.json"
 DIRECTORS_REL = Path("user") / "directors.json"
 HARNESS_DIR_REL = Path("engine") / "harness"
 
-#: The implicit director name when user/directors.json is absent.
-DEFAULT_DIRECTOR_NAME = "PRIMARY"
-MAX_DIRECTOR_NAME_LENGTH = 64
 DEFAULT_DIRECTOR_LABEL = "Default Director Name When None Given (currently: %s)"
 ADDITIONAL_DIRECTOR_LABEL = "Additional director name (blank to finish)"
 
@@ -166,13 +167,30 @@ def tiers_document(rows: Sequence[Mapping]) -> dict:
     return {"tiers": list(rows)}
 
 
+def directors_engine():
+    """Import the framework's own ``engine/agentics_directors.py``.
+
+    The engine module is the single source of truth for director-name rules
+    (validation, the implicit default, the length limit, casefold uniqueness,
+    and the registry document shape). The wizard imports it from
+    ``<framework>/engine`` rather than keeping a duplicate copy of the rules.
+    """
+    engine_dir = str(Path(__file__).resolve().parent.parent / "engine")
+    if engine_dir not in sys.path:
+        sys.path.insert(0, engine_dir)
+    import agentics_directors
+
+    return agentics_directors
+
+
 def directors_document(default: str, extras: Sequence[str]) -> dict:
     """The directors.json content: the default first and always a member,
-    names deduped case-insensitively, extras in entered order."""
+    names deduped case-insensitively (casefold, as the engine does), extras
+    in entered order."""
     names = []
     seen = set()
     for value in [default] + list(extras):
-        key = value.lower()
+        key = value.casefold()
         if key in seen:
             continue
         seen.add(key)
@@ -286,41 +304,66 @@ def validate_harness_name(name: str) -> Optional[str]:
 def validate_director_name(name: str) -> Optional[str]:
     """Why `name` cannot be a director name, or None when it can.
 
-    Names are trimmed by the caller; an empty value, a control character (which
-    would break the single-line records the engine writes), or more than 64
-    characters are refused here.
+    Delegates to the engine's own ``validate_name`` (trimmed non-empty, no
+    control or separator characters, no leading '-', at most 64 characters),
+    so the wizard and the engine can never disagree about a name.
     """
-    if not name:
-        return "a director name is required."
-    if any(ord(char) < 32 or ord(char) == 127 for char in name):
-        return "a director name cannot contain control characters: %r." % name
-    if len(name) > MAX_DIRECTOR_NAME_LENGTH:
-        return "a director name cannot be longer than %d characters." % MAX_DIRECTOR_NAME_LENGTH
+    engine = directors_engine()
+    try:
+        engine.validate_name(name)
+    except engine.agentics.TaskError as exc:
+        return str(exc) + "."
     return None
 
 
-def read_directors_default(root: Path) -> tuple:
-    """``(default, status)``: the configured default director name and one of
-    absent/ok/invalid. An absent file is the implicit PRIMARY; an unreadable or
-    malformed file also reads as PRIMARY but reports invalid so the caller can warn."""
+def validate_directors_document(default: str, extras: Sequence[str]) -> Optional[str]:
+    """Why the assembled registry would be refused by the engine, or None.
+
+    Runs the engine's own full-document state validation over the exact
+    default and names the wizard is about to write.
+    """
+    engine = directors_engine()
+    document = directors_document(default, extras)
+    validate_state = getattr(engine, "validate_state", None) or getattr(
+        engine, "_validate_state", None
+    )
+    if validate_state is not None:
+        try:
+            validate_state(document["default"], document["directors"])
+        except engine.agentics.TaskError as exc:
+            return str(exc)
+        return None
+    # Fall back to the engine's public load() against a scratch copy.
+    with tempfile.TemporaryDirectory(prefix="agentics-setup-directors-") as tmp:
+        target = Path(tmp) / DIRECTORS_REL
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(render_json(document), encoding="utf-8")
+        try:
+            engine.load(tmp)
+        except engine.agentics.TaskError as exc:
+            return str(exc)
+    return None
+
+
+def read_directors_registry(root: Path) -> tuple:
+    """``(default, extras, status)`` from the whole existing registry.
+
+    The whole document is validated with the engine's own ``load()``, so
+    anything the engine would refuse is ``invalid``: unreadable, malformed
+    JSON, a missing or extra key, a default that is not a member, duplicate
+    names, or an invalid name. An absent file is the implicit PRIMARY
+    registry (``absent``). ``ok`` means the engine's load accepts the file.
+    """
+    engine = directors_engine()
     path = directors_path(root)
     if not path.is_file():
-        return DEFAULT_DIRECTOR_NAME, "absent"
+        return engine.DEFAULT_DIRECTOR, [], "absent"
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, UnicodeDecodeError):
-        return DEFAULT_DIRECTOR_NAME, "invalid"
-    if not isinstance(data, dict):
-        return DEFAULT_DIRECTOR_NAME, "invalid"
-    value = data.get("default")
-    if not isinstance(value, str):
-        return DEFAULT_DIRECTOR_NAME, "invalid"
-    value = value.strip()
-    if not value or any(ord(char) < 32 or ord(char) == 127 for char in value):
-        return DEFAULT_DIRECTOR_NAME, "invalid"
-    if len(value) > MAX_DIRECTOR_NAME_LENGTH:
-        return DEFAULT_DIRECTOR_NAME, "invalid"
-    return value, "ok"
+        default, names = engine.load(root)
+    except Exception:
+        return engine.DEFAULT_DIRECTOR, [], "invalid"
+    extras = [name for name in names if name.casefold() != default.casefold()]
+    return default, extras, "ok"
 
 
 def validate_field(label: str, value: str) -> Optional[str]:
@@ -797,11 +840,24 @@ class Wizard:
     def step_directors(self, root: Path) -> tuple:
         self.say("")
         self.say("4/4  directors")
-        current, status = read_directors_default(root)
+        current, current_extras, status = read_directors_registry(root)
         if status == "invalid":
             self.warn(
-                "user/directors.json is unreadable or malformed; PRIMARY is shown as "
-                "the current default and the file will be REPLACED if you confirm."
+                "user/directors.json is unreadable or malformed (or not a registry "
+                "the engine accepts); PRIMARY is shown as the current default and "
+                "the file will be REPLACED if you confirm."
+            )
+        elif status == "ok":
+            self.detail(
+                "existing registry: default %r, %s"
+                % (
+                    current,
+                    (
+                        "additional names: " + ", ".join(current_extras)
+                        if current_extras
+                        else "no additional names"
+                    ),
+                )
             )
         self.detail("blank keeps the current default director name")
 
@@ -822,21 +878,28 @@ class Wizard:
                 "default director name: no usable answer after %d attempts." % MAX_ATTEMPTS
             )
 
-        self.detail("additional director names are optional; a blank answer finishes")
-        extras: list = []
+        self.detail(
+            "currently: %s; blank keeps these, names you enter are added"
+            % (", ".join(current_extras) if current_extras else "none")
+        )
+        self.detail(
+            "removing a director is not done here; use `python engine/directors.py remove` "
+            "after install and a blank answer finishes"
+        )
+        extras: list = list(current_extras)
         invalid_attempts = 0
         while True:
             raw = self.ask_exact(ADDITIONAL_DIRECTOR_LABEL + ": ")
             if not raw:
                 break
             problem = validate_director_name(raw)
-            if problem is None and raw.lower() == default.lower():
+            if problem is None and raw.casefold() == default.casefold():
                 problem = (
                     "director %r is already the default name; names are case-insensitive." % raw
                 )
             if problem is None:
                 for existing in extras:
-                    if existing.lower() == raw.lower():
+                    if existing.casefold() == raw.casefold():
                         problem = (
                             "director %r is already listed; names are case-insensitive." % raw
                         )
@@ -852,8 +915,15 @@ class Wizard:
                 continue
             invalid_attempts = 0
             extras.append(raw)
+        problem = validate_directors_document(default, extras)
+        if problem:
+            raise Refusal(
+                "the directors registry assembled from these answers would be refused "
+                "by the engine: %s" % problem
+            )
         self.detail(
-            "directors: default %r, %s" % (default, plural(len(extras), "additional name"))
+            "directors: default %r, %s"
+            % (default, plural(len(directors_document(default, extras)["directors"]) - 1, "additional name"))
         )
         return default, extras
 
@@ -1469,7 +1539,12 @@ def _self_test_body(checks: Checks) -> Checks:
         )
         checks.that(
             "is already listed" in said_j,
-            "a duplicate extra was not refused with a message: %r" % said_j[-600:],
+            "a duplicate extra was not refused with a message: %r" % said_j,
+        )
+        checks.that(
+            "currently: Eli; blank keeps these, names you enter are added" in said_j,
+            "the rerun does not say the existing extras are kept and entered names added: %r"
+            % said_j,
         )
         checks.that(
             "write %s" % directors_path(root_j) in said_j,
@@ -1481,13 +1556,112 @@ def _self_test_body(checks: Checks) -> Checks:
             "directors.json is not default-first with extras in order: %r" % (directors_j,),
         )
         checks.that(
+            "Eli" in directors_j["directors"] and "Alex" in directors_j["directors"],
+            "the existing extra Eli was dropped or the new name Alex was not added: %r"
+            % (directors_j,),
+        )
+        checks.that(
             directors_j["default"] in directors_j["directors"]
             and directors_j["directors"][0] == directors_j["default"],
             "the default is not the first member of directors",
         )
         checks.that(
-            len({name.lower() for name in directors_j["directors"]}) == len(directors_j["directors"]),
+            len({name.casefold() for name in directors_j["directors"]}) == len(directors_j["directors"]),
             "directors.json carries a case-insensitive duplicate",
+        )
+        checks.that(
+            directors_engine().load(root_j) == ("Dana", ["Dana", "Eli", "Alex"]),
+            "the written directors.json is not accepted by engine/agentics_directors.load",
+        )
+
+        # 10b. Blank answers on a rerun preserve every existing additional name
+        #      and rewrite the same set.
+        checks.begin("directors preserve extras")
+        root_j2 = _fake_framework(
+            base / "j2",
+            directors=render_json({"default": "Dana", "directors": ["Dana", "Eli"]}),
+        )
+        code, said_j2, err_j2, _cli_j2, _prompts_j2, raw_j2 = _scripted_run(
+            root_j2,
+            ["", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "", "y"],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "the preserve-extras rerun exited %d: %s" % (code, err_j2.strip()))
+        checks.that(
+            raw_j2.count("Default Director Name When None Given (currently: Dana): ") == 1,
+            "the rerun default prompt is not the exact expected text: %r" % (raw_j2,),
+        )
+        checks.that(
+            raw_j2.count("Additional director name (blank to finish): ") == 1,
+            "a blank answer did not finish the additional-names loop at once: %r" % (raw_j2,),
+        )
+        checks.that(
+            "currently: Eli; blank keeps these, names you enter are added" in said_j2,
+            "the preserve rerun does not state what is kept: %r" % said_j2,
+        )
+        directors_j2 = json.loads((root_j2 / DIRECTORS_REL).read_text(encoding="utf-8"))
+        checks.that(
+            directors_j2 == {"default": "Dana", "directors": ["Dana", "Eli"]},
+            "blank answers dropped or changed the existing additional names: %r" % (directors_j2,),
+        )
+        checks.that(
+            directors_engine().load(root_j2) == ("Dana", ["Dana", "Eli"]),
+            "the preserved directors.json is not accepted by the engine",
+        )
+
+        # 10c. A Straße/Strasse pair is a casefold duplicate: refused as the
+        #      default's duplicate and as an extra duplicate; the file written
+        #      loads under the engine's rules.
+        checks.begin("directors casefold duplicates")
+        root_n = _fake_framework(base / "n")
+        code, said_n, err_n, _cli_n, _prompts_n, raw_n = _scripted_run(
+            root_n,
+            [
+                "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two",
+                "Straße", "Strasse", "", "y",
+            ],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "the Straße default run exited %d: %s" % (code, err_n.strip()))
+        checks.that(
+            "already the default name" in said_n and "Strasse" in said_n,
+            "Strasse was not refused as a casefold duplicate of the default Straße: %r"
+            % said_n,
+        )
+        directors_n = json.loads((root_n / DIRECTORS_REL).read_text(encoding="utf-8"))
+        checks.that(
+            directors_n == {"default": "Straße", "directors": ["Straße"]},
+            "the casefold duplicate was written: %r" % (directors_n,),
+        )
+        checks.that(
+            directors_engine().load(root_n) == ("Straße", ["Straße"]),
+            "the written Straße registry is refused by the engine",
+        )
+
+        root_n2 = _fake_framework(base / "n2")
+        code, said_n2, err_n2, _cli_n2, _prompts_n2, raw_n2 = _scripted_run(
+            root_n2,
+            [
+                "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two",
+                "", "Straße", "Strasse", "Eli", "", "y",
+            ],
+            cli=FakeCli(),
+        )
+        checks.that(code == 0, "the Straße extra run exited %d: %s" % (code, err_n2.strip()))
+        checks.that(
+            "is already listed" in said_n2 and "Strasse" in said_n2,
+            "Strasse was not refused as a casefold duplicate extra of Straße: %r"
+            % said_n2,
+        )
+        directors_n2 = json.loads((root_n2 / DIRECTORS_REL).read_text(encoding="utf-8"))
+        checks.that(
+            directors_n2 == {"default": "PRIMARY", "directors": ["PRIMARY", "Straße", "Eli"]},
+            "the casefold duplicate extra was written: %r" % (directors_n2,),
+        )
+        checks.that(
+            directors_engine().load(root_n2)
+            == ("PRIMARY", ["PRIMARY", "Straße", "Eli"]),
+            "the written Straße extras registry is refused by the engine",
         )
 
         # 11. An invalid default is re-asked (control character, then too long),
@@ -1523,16 +1697,16 @@ def _self_test_body(checks: Checks) -> Checks:
             "an invalid default was not re-asked twice: %r" % (raw_k,),
         )
         checks.that(
-            "cannot contain control characters" in said_k,
-            "a control character in a default was accepted: %r" % said_k[-600:],
+            "control" in said_k and "characters" in said_k,
+            "a control character in a default was accepted: %r" % said_k,
         )
         checks.that(
-            "cannot be longer than 64 characters" in said_k,
-            "a 65-character default was accepted: %r" % said_k[-600:],
+            "64 characters" in said_k,
+            "a 65-character default was accepted: %r" % said_k,
         )
         checks.that(
             "already the default name" in said_k,
-            "an extra matching the default was not refused: %r" % said_k[-600:],
+            "an extra matching the default was not refused: %r" % said_k,
         )
         directors_k = json.loads((root_k / DIRECTORS_REL).read_text(encoding="utf-8"))
         checks.that(
@@ -1556,13 +1730,98 @@ def _self_test_body(checks: Checks) -> Checks:
         )
         checks.that(
             "unreadable or malformed" in said_l,
-            "an unreadable directors.json is not warned about: %r" % said_l[-600:],
+            "an unreadable directors.json is not warned about: %r" % said_l,
         )
         checks.that(
             json.loads((root_l / DIRECTORS_REL).read_text(encoding="utf-8"))
             == {"default": "PRIMARY", "directors": ["PRIMARY"]},
             "an unreadable directors.json was not replaced with the answer",
         )
+
+        # 12b. Any registry the engine would refuse (a missing 'directors' key,
+        #      duplicates, a default that is not a member, an unknown key) is
+        #      reported invalid: warned about, shown as PRIMARY, and replaced.
+        checks.begin("directors invalid registry")
+        malformed_documents = [
+            render_json({"default": "Dana"}),
+            render_json({"default": "Dana", "directors": ["Dana", "Dana"]}),
+            render_json({"default": "Zed", "directors": ["Dana"]}),
+            render_json({"default": "Dana", "directors": ["Dana"], "extra": 1}),
+        ]
+        for index, text in enumerate(malformed_documents):
+            root_bad = _fake_framework(base / ("bad%d" % index), directors=text)
+            code, said_bad, err_bad, _cli_bad, _prompts_bad, raw_bad = _scripted_run(
+                root_bad,
+                ["", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two", "", "", "y"],
+                cli=FakeCli(),
+            )
+            checks.that(
+                code == 0,
+                "malformed registry %d exited %d: %s" % (index, code, err_bad.strip()),
+            )
+            checks.that(
+                "Default Director Name When None Given (currently: PRIMARY): " in raw_bad,
+                "malformed registry %d was not shown as PRIMARY: %r" % (index, raw_bad),
+            )
+            checks.that(
+                "unreadable or malformed" in said_bad,
+                "malformed registry %d is not warned about: %r" % (index, said_bad),
+            )
+            checks.that(
+                "currently: none; blank keeps these, names you enter are added" in said_bad,
+                "malformed registry %d does not say no extras are kept: %r"
+                % (index, said_bad),
+            )
+            checks.that(
+                json.loads((root_bad / DIRECTORS_REL).read_text(encoding="utf-8"))
+                == {"default": "PRIMARY", "directors": ["PRIMARY"]},
+                "malformed registry %d was not replaced with the accepted answer" % index,
+            )
+
+        # 12c. Five consecutive invalid answers for the default, and separately
+        #      for additional names, exit 2 and write nothing.
+        checks.begin("directors attempts exhausted")
+        root_o = _fake_framework(base / "o")
+        before_o = _snapshot(root_o)
+        code, said_o, err_o, _cli_o, _prompts_o, raw_o = _scripted_run(
+            root_o,
+            [
+                "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two",
+                "bad\x07name", "bad\x07name", "bad\x07name", "bad\x07name", "bad\x07name",
+            ],
+            cli=FakeCli(),
+        )
+        checks.that(code == 2, "five invalid default answers must exit 2, got %d" % code)
+        checks.that(
+            "default director name: no usable answer after 5 attempts" in err_o,
+            "the exhausted-default refusal is missing: %r" % err_o.strip(),
+        )
+        checks.that(
+            raw_o.count("Default Director Name When None Given (currently: PRIMARY): ") == 5,
+            "the default prompt was not asked exactly five times: %r" % (raw_o,),
+        )
+        checks.that(_snapshot(root_o) == before_o, "exhausted default answers wrote a file")
+
+        root_p = _fake_framework(base / "p")
+        before_p = _snapshot(root_p)
+        code, said_p, err_p, _cli_p, _prompts_p, raw_p = _scripted_run(
+            root_p,
+            [
+                "", "", "m1", "p1", "", "u one", "m2", "p2", "", "u two",
+                "", "bad\x07name", "bad\x07name", "bad\x07name", "bad\x07name", "bad\x07name",
+            ],
+            cli=FakeCli(),
+        )
+        checks.that(code == 2, "five invalid extra answers must exit 2, got %d" % code)
+        checks.that(
+            "additional director names: no usable answer after 5 attempts" in err_p,
+            "the exhausted-extras refusal is missing: %r" % err_p.strip(),
+        )
+        checks.that(
+            raw_p.count("Additional director name (blank to finish): ") == 5,
+            "the additional-name prompt was not asked exactly five times: %r" % (raw_p,),
+        )
+        checks.that(_snapshot(root_p) == before_p, "exhausted extra answers wrote a file")
 
         # 13. The self-test reports a crash as a named failure, never a traceback.
         checks.begin("self-test catch-all")
@@ -1599,9 +1858,12 @@ FLOW_TEXT = (
     "  4 small tier              model, provider, reasoning (default high), use_when\n"
     "  5 default director        'Default Director Name When None Given (currently: <name>)'\n"
     "                            blank keeps the current default (PRIMARY when unset);\n"
-    "                            an invalid name is asked again\n"
-    "  6 additional directors    'Additional director name (blank to finish)' in a loop;\n"
-    "                            blank ends it; duplicates are refused and re-asked\n"
+    "                            an invalid name is asked again; a registry the engine\n"
+    "                            would refuse is warned about and replaced on confirm\n"
+    "  6 additional directors    'Additional director name (blank to finish)' in a loop\n"
+    "                            starting from the existing additional names; blank keeps\n"
+    "                            them all; names entered are added; duplicates against\n"
+    "                            the default or the list are refused and re-asked\n"
     "  7 write these files       the plan above it; any answer but y/yes writes nothing\n"
     "\n"
     "writes, only after the final yes:\n"
@@ -1610,7 +1872,8 @@ FLOW_TEXT = (
     "                            review floor, so large is written first\n"
     "  user/directors.json       {\"default\": \"<name>\", \"directors\": [<default>, ...]} -\n"
     "                            default first and always a member, names unique\n"
-    "                            case-insensitively\n"
+    "                            case-insensitively (casefold); existing additional\n"
+    "                            names are kept, entered names are added\n"
     "  hermes config set         delegation.model <value>, only on the hermes harness and\n"
     "                            only when the value differs; read back to prove it took\n"
     "\n"
@@ -1623,7 +1886,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="install/setup.py",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Declare the harness, the orchestrator model and the two task tiers.\n"
+            "Declare the harness, the orchestrator model, the two task tiers and the\n"
+            "director names, written to user/harness.json, user/tiers.json and\n"
+            "user/directors.json.\n"
             "Interactive: every question shows its default, every write is printed with its\n"
             "target and content, and nothing is written before the final yes.\n"
             "\n"

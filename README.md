@@ -124,8 +124,12 @@ Hermes checkout predates the delegation-plugin seam
 An AI session begins at `engine/roles/roles.md`, the role router. The
 full command surface is `engine/README.md`. The Director's sign-off
 (archiving a task) records the date/time and the director's name in
-the task's Director Sign-off section, defaulting to the default
-director name (`PRIMARY` when none is given).
+the task's Director Sign-off section: the name given with
+`--director NAME`, else the configured default director name (`PRIMARY`
+until you change it, or when `user/directors.json` does not exist).
+Manage director names after install with `python engine/directors.py`
+(`add`, `remove`, `rename`, `default`, `list`); engine actions record
+the director name (the archive stamp, `set_channel`'s `changed_by`).
 
 One naming note: this checkout lives at `cseliots-agentics/`;
 fresh installs use `cseliots_agentics/`.

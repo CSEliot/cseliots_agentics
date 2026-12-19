@@ -10,6 +10,7 @@ import contextlib
 import http.client
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parent
 FRAMEWORK = ENGINE.parent
@@ -839,6 +841,62 @@ class SetChannelTests(NotifyCase):
         self.assertEqual(code, 2)
         self.assertIn("ERROR: unknown director: Ghost", err)
         self.assertEqual(path.read_bytes(), before)
+
+
+    def test_set_channel_role_spellings_match_other_director_commands(self):
+        for role in ("Director", " director ", "DIRECTOR"):
+            with self.subTest(role=role):
+                self.write_channels(list(BASE_CONFIG["channels"]))
+                code, out, err = self.run_main(
+                    set_channel,
+                    ["ntfy", "suspended", "--role", role],
+                )
+                self.assertEqual(code, 0, err)
+                self.assertIn("channel ntfy: live -> suspended", out)
+                config = agentics_notify.load_config(self.fw)
+                self.assertRegex(
+                    config["channels"][1]["changed_by"],
+                    r"^PRIMARY \d{4}-\d{2}-\d{2} \d{2}:\d{2}$",
+                )
+
+    def test_set_channel_uses_registry_default_without_flag_or_env(self):
+        self.write_channels(list(BASE_CONFIG["channels"]))
+        self.write(
+            self.fw / "user" / "directors.json",
+            json.dumps({"default": "Dana", "directors": ["Dana", "PRIMARY"]}, indent=2) + "\n",
+        )
+        env = {key: value for key, value in os.environ.items() if key != "AGENTICS_DIRECTOR"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = self.run_main(
+                set_channel, ["ntfy", "suspended", "--role", "director"]
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("director: Dana", out)
+        config = agentics_notify.load_config(self.fw)
+        self.assertRegex(
+            config["channels"][1]["changed_by"],
+            r"^Dana \d{4}-\d{2}-\d{2} \d{2}:\d{2}$",
+        )
+
+    def test_set_channel_uses_agentics_director_env(self):
+        self.write_channels(list(BASE_CONFIG["channels"]))
+        self.write(
+            self.fw / "user" / "directors.json",
+            json.dumps({"default": "PRIMARY", "directors": ["PRIMARY", "Alice"]}, indent=2) + "\n",
+        )
+        env = {key: value for key, value in os.environ.items() if key != "AGENTICS_DIRECTOR"}
+        env["AGENTICS_DIRECTOR"] = "alice"
+        with mock.patch.dict(os.environ, env, clear=True):
+            code, out, err = self.run_main(
+                set_channel, ["ntfy", "suspended", "--role", "director"]
+            )
+        self.assertEqual(code, 0, err)
+        self.assertIn("director: Alice", out)
+        config = agentics_notify.load_config(self.fw)
+        self.assertRegex(
+            config["channels"][1]["changed_by"],
+            r"^Alice \d{4}-\d{2}-\d{2} \d{2}:\d{2}$",
+        )
 
 
 if __name__ == "__main__":

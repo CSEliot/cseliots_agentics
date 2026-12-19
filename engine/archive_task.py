@@ -7,13 +7,28 @@ archive/tasks/.
 
 from __future__ import annotations
 
+import re
 import shutil
 import sys
-from datetime import datetime
 
 import agentics
 import agentics_directors
-import agentics_flow
+
+DIRECTOR = "director"
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+
+
+def _sign_off_heading_levels(text):
+    """Heading levels of every heading titled 'Director Sign-off' (any level)."""
+    levels = []
+    for line in agentics.normalize_text(text).split("\n"):
+        match = HEADING_RE.match(line)
+        if not match:
+            continue
+        title = re.sub(r"\s+", " ", match.group(2).rstrip(":").strip()).lower()
+        if title == "director sign-off":
+            levels.append(len(match.group(1)))
+    return levels
 
 
 def run(argv=None) -> int:
@@ -27,8 +42,7 @@ def run(argv=None) -> int:
     parser.add_argument("--director", default=None, help="director name; default director when omitted")
     args = parser.parse_args(argv)
 
-    role = args.role.strip().lower()
-    if role != "director":
+    if agentics_directors.normalize_role(args.role) != DIRECTOR:
         raise agentics.TaskError("archive requires --role director")
 
     fw = agentics.framework_root(__file__)
@@ -43,15 +57,44 @@ def run(argv=None) -> int:
             f"DONE? must be YES! or FAILED! to archive (current {done})"
         )
 
+    task_md = agentics.task_md_path(task)
+    text, _bom, _newline = agentics.read_preserved(task_md)
+    levels = _sign_off_heading_levels(text)
+    if len(levels) > 1:
+        raise agentics.TaskError(
+            "task.md has %d Director Sign-off headings; refusing to stamp an "
+            "ambiguous sign-off section" % len(levels)
+        )
+    if levels and levels[0] != 2:
+        raise agentics.TaskError(
+            "task.md has a level-%d Director Sign-off heading; it must be an "
+            "H2 heading" % levels[0]
+        )
+    if (agentics.section_body(task, "sign-off") or "").strip():
+        raise agentics.TaskError("task.md already carries a Director Sign-off entry")
+
     destination = fw / "archive" / "tasks" / task.name
     if destination.exists():
         raise agentics.TaskError(f"archive destination already exists: {destination}")
 
-    stamp = datetime.now().strftime(agentics_flow.STAMP_FORMAT)
+    original_bytes = task_md.read_bytes()
+    stamp = agentics.now_stamp()
     agentics.append_section(task, "sign-off", f"{stamp} - Sign-off: {director}", dated=False)
 
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(task), str(destination))
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(task), str(destination))
+    except Exception as exc:
+        try:
+            task_md.write_bytes(original_bytes)
+        except OSError as restore_exc:
+            raise agentics.TaskError(
+                "archive failed: %s; sign-off stamp rollback failed: %s"
+                % (exc, restore_exc)
+            ) from exc
+        raise agentics.TaskError(
+            "archive failed: %s; sign-off stamp rolled back" % exc
+        ) from exc
 
     print(f"archived {task.name} -> {destination}")
     print(f"signed off: {director} ({stamp})")

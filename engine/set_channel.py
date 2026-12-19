@@ -34,7 +34,7 @@ def build_parser():
 
 def run(argv=None, fw_root=None) -> int:
     args = build_parser().parse_args(argv)
-    if args.role != DIRECTOR:
+    if agentics_directors.normalize_role(args.role) != DIRECTOR:
         raise agentics.TaskError("set_channel is Director-owned")
 
     fw = Path(fw_root) if fw_root is not None else agentics.framework_root(__file__)

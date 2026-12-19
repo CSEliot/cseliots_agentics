@@ -195,13 +195,20 @@ class FixtureCase(unittest.TestCase):
         (task / "task_journal").mkdir()
         return task
 
-    def run_cli(self, script, *args):
+    def run_cli(self, script, *args, env=None):
+        if env is None:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key != "AGENTICS_DIRECTOR"
+            }
         return subprocess.run(
             [sys.executable, str(self.fw / "engine" / script), *args],
             cwd=str(self.base),
             capture_output=True,
             text=True,
             encoding="utf-8",
+            env=env,
         )
 
 
@@ -525,10 +532,13 @@ class SectionTests(FixtureCase):
         self.assertEqual(agentics.section_body(task, "sign-off"), "")
 
     def test_template_carries_empty_sign_off_heading(self):
-        task = self.make_task()
-        text = (task / "task.md").read_text(encoding="utf-8")
+        text = (REAL_TEMPLATE / "task.md").read_text(encoding="utf-8")
         self.assertEqual(1, text.count("## Director Sign-off"))
         self.assertTrue(text.rstrip().endswith("## Director Sign-off"))
+        task = self.make_task()
+        copied = (task / "task.md").read_text(encoding="utf-8")
+        self.assertEqual(1, copied.count("## Director Sign-off"))
+        self.assertTrue(copied.rstrip().endswith("## Director Sign-off"))
 
     def test_missing_section_returns_none(self):
         task = self.make_task(task_md="## Task\n\nOnly a task.\n")
@@ -1018,6 +1028,169 @@ class ArchiveTaskTests(FixtureCase):
             r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2} - Sign-off: PRIMARY$",
         )
 
+    def test_preexisting_sign_off_entry_refused_without_change(self):
+        task_md = TEMPLATE_TASK + "2026-01-01 10:00 - Sign-off: PRIMARY\n"
+        task = self.make_task(task_md=task_md)
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("ERROR: task.md already carries a Director Sign-off entry", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+    def test_wrong_level_sign_off_heading_refused_without_change(self):
+        task_md = TEMPLATE_TASK.replace("## Director Sign-off", "### Director Sign-off")
+        task = self.make_task(task_md=task_md)
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("ERROR:", proc.stderr)
+        self.assertIn("H2", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+    def test_two_sign_off_headings_refused_without_change(self):
+        task_md = TEMPLATE_TASK + "\n## Director Sign-off\n"
+        task = self.make_task(task_md=task_md)
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("ERROR:", proc.stderr)
+        self.assertIn("Director Sign-off headings", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+    def test_move_failure_rolls_back_stamp_and_retry_stamps_once(self):
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        blocker = self.fw / "archive" / "tasks"
+        shutil.rmtree(blocker)
+        blocker.write_bytes(b"blocker file\n")
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("ERROR: archive failed:", proc.stderr)
+        self.assertIn("sign-off stamp rolled back", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+        blocker.unlink()
+        blocker.mkdir()
+        retry = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        archived = self.fw / "archive" / "tasks" / "Test Task"
+        self.assertTrue(archived.is_dir())
+        body = (archived / "task.md").read_text(encoding="utf-8")
+        self.assertEqual(body.count(" - Sign-off: PRIMARY"), 1)
+        self.assertEqual(body.count("## Director Sign-off"), 1)
+
+    def test_blocking_file_at_destination_refuses_and_retry_stamps_once(self):
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        destination = self.fw / "archive" / "tasks" / "Test Task"
+        destination.write_bytes(b"blocking file\n")
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("ERROR:", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+
+        destination.unlink()
+        retry = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        archived = self.fw / "archive" / "tasks" / "Test Task"
+        body = (archived / "task.md").read_text(encoding="utf-8")
+        self.assertEqual(body.count(" - Sign-off: PRIMARY"), 1)
+
+    def test_env_director_stamps_known_director(self):
+        self.write_directors("PRIMARY", ("PRIMARY", "Alice"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key != "AGENTICS_DIRECTOR"
+        }
+        env["AGENTICS_DIRECTOR"] = " alice "
+        proc = self.run_cli(
+            "archive_task.py", "Test Task", "--role", "director", env=env
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("signed off: Alice (", proc.stdout)
+        body = (self.fw / "archive" / "tasks" / "Test Task" / "task.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertRegex(body, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} - Sign-off: Alice")
+
+    def test_env_director_unknown_refused_without_write(self):
+        self.write_directors("PRIMARY", ("PRIMARY", "Alice"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        before = (task / "task.md").read_bytes()
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key != "AGENTICS_DIRECTOR"
+        }
+        env["AGENTICS_DIRECTOR"] = "Ghost"
+        proc = self.run_cli(
+            "archive_task.py", "Test Task", "--role", "director", env=env
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("ERROR: unknown director: Ghost", proc.stderr)
+        self.assertIn("PRIMARY", proc.stderr)
+        self.assertTrue(task.is_dir())
+        self.assertEqual((task / "task.md").read_bytes(), before)
+        self.assertFalse((self.fw / "archive" / "tasks" / "Test Task").exists())
+
+    def test_director_flag_beats_env(self):
+        self.write_directors("PRIMARY", ("PRIMARY", "Alice", "Bob"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key != "AGENTICS_DIRECTOR"
+        }
+        env["AGENTICS_DIRECTOR"] = "alice"
+        proc = self.run_cli(
+            "archive_task.py",
+            "Test Task",
+            "--role",
+            "director",
+            "--director",
+            "Bob",
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("signed off: Bob (", proc.stdout)
+        body = (self.fw / "archive" / "tasks" / "Test Task" / "task.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Sign-off: Bob", body)
+        self.assertNotIn("Sign-off: Alice", body)
+
+    def test_default_director_used_without_flag_or_env(self):
+        self.write_directors("Dana", ("Dana", "PRIMARY"))
+        task = self.make_task()
+        agentics.write_header_field(task, "DONE", "YES!")
+        proc = self.run_cli("archive_task.py", "Test Task", "--role", "director")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("signed off: Dana (", proc.stdout)
+        body = (self.fw / "archive" / "tasks" / "Test Task" / "task.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("Sign-off: Dana", body)
+
 
 class GitTests(unittest.TestCase):
     def test_framework_and_project_root(self):
@@ -1218,6 +1391,38 @@ class HelpTests(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 0)
                 self.assertIn("usage:", proc.stdout)
+
+    def test_directors_and_set_channel_help_grammar(self):
+        directors = subprocess.run(
+            [sys.executable, str(HERE / "directors.py"), "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(directors.returncode, 0, directors.stderr)
+        self.assertIn("usage: directors.py list", directors.stdout)
+        self.assertIn("add NAME --role director", directors.stdout)
+        self.assertIn("rename OLD NEW --role director", directors.stdout)
+
+        add = subprocess.run(
+            [sys.executable, str(HERE / "directors.py"), "add", "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(add.returncode, 0, add.stderr)
+        self.assertIn("usage: directors.py add", add.stdout)
+
+        channel = subprocess.run(
+            [sys.executable, str(HERE / "set_channel.py"), "--help"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertEqual(channel.returncode, 0, channel.stderr)
+        self.assertIn("usage: set_channel.py NAME live|suspended", channel.stdout)
+        self.assertIn("--role", channel.stdout)
+        self.assertIn("--director", channel.stdout)
 
 
 if __name__ == "__main__":
