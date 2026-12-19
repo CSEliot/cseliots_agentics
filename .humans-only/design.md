@@ -6,7 +6,7 @@ Why the role docs are split this way.
 
 ## One turn, then continuation
 
-Hermes subagents run one turn and end. They cannot idle or wait. The Master continues a returned worker with `delegate_task(action='continue', ...)`, which reloads the saved transcript but gives a fresh terminal with no live processes. That is why every role re-reads the task file and writes evidence to disk.
+Hermes subagents run one turn and end. They cannot idle or wait. The Orchestrator continues a returned worker with `delegate_task(action='continue', ...)`, which reloads the saved transcript but gives a fresh terminal with no live processes. That is why every role re-reads the task file and writes evidence to disk.
 
 ## Split by audience, not topic
 
@@ -18,7 +18,7 @@ The task-file header is shared state with several writers. If the contract lived
 
 ## The critic is low-context on purpose
 
-The critic never reads `master.md` or this file. Leaking the plan would bias the review. Its value is a cold read of the diff.
+The critic never reads `orchestrator.md` or this file. Leaking the plan would bias the review. Its value is a cold read of the diff.
 
 ## roles.md stays
 
@@ -28,10 +28,10 @@ The project skill and the human kickoff point at `roles.md`. It is a router, not
 
 It is per-task state, not role knowledge. Splitting it would multiply reads and create a second source of truth.
 
-## Why the Master keeps the branching
+## Why the Orchestrator keeps the branching
 
-The Master is the only agent that survives the whole task. If a worker learned the Master's branching, it could skip a gate. The harness already refuses a child's `delegate_task` at `max_spawn_depth=1`; no prompt rule is needed.
+The Orchestrator is the only agent that survives the whole task. If a worker learned the Orchestrator's branching, it could skip a gate. The harness already refuses a child's `delegate_task` at `max_spawn_depth=1`; no prompt rule is needed.
 
 ## Runtime vs reasons
 
-Runtime files hold imperatives only. A rule agents must obey stays in `common.md`, `master.md`, `worker.md`, or `critic.md`, with "(why: design.md)" if useful. This file holds reasons and is capped so it cannot become a second runtime manual.
+Runtime files hold imperatives only. A rule agents must obey stays in `common.md`, `orchestrator.md`, `worker.md`, `critic.md`, or `closer.md`, with "(why: design.md)" if useful. This file holds reasons and is capped so it cannot become a second runtime manual.

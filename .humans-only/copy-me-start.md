@@ -1,1 +1,1 @@
- /goal Act according to document {project}/eliots-agentics/roles.md, working on the project of this session and driving all tasks until no work can be done without Director action. You are the Task Master, I am the Director.
+ /goal Act according to document {project}/cseliots-agentics/engine/roles/roles.md, working on the project of this session and driving all tasks until no work can be done without Director action. You are the Orchestrator, I am the Director.
